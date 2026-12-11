@@ -22,6 +22,7 @@ import {
 } from "../vendor/tradingagents/src/config/credentials.js";
 import { TauricApplications } from "../vendor/tradingagents/src/data/tauric/applications.js";
 import { selfTestEvents, selfTestTurnEvents } from "./protocol.js";
+import { normalizeModelReport, reportPlainText } from "./report-contract.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Command = { command: string; requestId?: string; [key: string]: unknown };
@@ -228,10 +229,31 @@ async function runTurn(command: Command): Promise<void> {
   const phase = command.phase;
   const mode: Mode = phase === "plan" || phase === "revise" ? "plan" : "auto";
   const actualQuestion = phase === "approve" ? message("app.runPlan") : question;
+  const reportDate = new Date().toISOString().slice(0, 10);
   const turn = session.ask(actualQuestion, { mode });
   try {
     for await (const event of turn.events) {
-      safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [modelKey, stored.tauric ?? ""]);
+      if (phase === "approve" && event.event.type === "turn.completed") {
+        const report = normalizeModelReport(
+          event.event.answer,
+          outputIntent,
+          event.event.sources ?? [],
+          { reportDate, verifiedModel: modelName },
+        );
+        safeWrite(
+          {
+            ok: true,
+            requestId: command.requestId ?? null,
+            event: {
+              ...event,
+              event: { ...event.event, answer: reportPlainText(report), report },
+            },
+          },
+          [modelKey, stored.tauric ?? ""],
+        );
+      } else {
+        safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [modelKey, stored.tauric ?? ""]);
+      }
     }
     await turn.outcome;
     safeWrite({ ok: true, requestId: command.requestId ?? null, session: session.id, done: true });

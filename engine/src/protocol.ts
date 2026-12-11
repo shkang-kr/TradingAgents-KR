@@ -4,12 +4,21 @@
 import type { Event, EventEnvelope } from "../vendor/tradingagents/src/contracts/events.js";
 import { EVENT_SCHEMA_VERSION } from "../vendor/tradingagents/src/contracts/events.js";
 import { message } from "../vendor/tradingagents/src/contracts/messages.js";
+import {
+  DETERMINISTIC_SOURCE,
+  deterministicReportFixture,
+  reportPlainText,
+  type StructuredReport,
+} from "./report-contract.js";
 
 const TS = "2026-01-02T15:04:05.000Z";
 const SESSION = "019b7e8a-1234-7abc-8def-123456789abc";
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0 };
 
-function envelopes(turn: string, events: Event[]): EventEnvelope[] {
+type WebEvent = Event & { report?: StructuredReport };
+type WebEventEnvelope = Omit<EventEnvelope, "event"> & { event: WebEvent };
+
+function envelopes(turn: string, events: WebEvent[]): WebEventEnvelope[] {
   return events.map((event, seq) => ({
     v: EVENT_SCHEMA_VERSION,
     seq,
@@ -24,8 +33,9 @@ export function selfTestTurnEvents(
   question: string,
   phase: string,
   outputIntent: "report" | "comprehensive" = "comprehensive",
-): EventEnvelope[] {
+): WebEventEnvelope[] {
   if (phase === "approve") {
+    const report = deterministicReportFixture(outputIntent);
     return envelopes("t3", [
       { type: "turn.started", question: message("app.runPlan"), mode: "auto" },
       {
@@ -54,21 +64,9 @@ export function selfTestTurnEvents(
       },
       {
         type: "turn.completed",
-        answer:
-          outputIntent === "report"
-            ? "검증용 리서치 보고서 결과입니다. [e1]"
-            : "검증용 종합 분석 결과입니다. [e1]",
-        sources: [
-          {
-            n: 1,
-            id: "e1",
-            tool: "price_history",
-            label: "NVDA",
-            subject: "NVDA",
-            source: "self-test",
-            asOf: "2026-01-02",
-          },
-        ],
+        answer: reportPlainText(report),
+        report,
+        sources: [DETERMINISTIC_SOURCE],
         usage: ZERO_USAGE,
         durationMs: 2,
       },
@@ -107,9 +105,10 @@ export function selfTestTurnEvents(
   ]);
 }
 
-export function selfTestEvents(): EventEnvelope[] {
+export function selfTestEvents(): WebEventEnvelope[] {
   let seq = 0;
-  const envelope = (turn: string, event: Event, run?: string): EventEnvelope => ({
+  const report = deterministicReportFixture("comprehensive");
+  const envelope = (turn: string, event: WebEvent, run?: string): WebEventEnvelope => ({
     v: EVENT_SCHEMA_VERSION,
     seq: seq++,
     ts: TS,
@@ -176,18 +175,9 @@ export function selfTestEvents(): EventEnvelope[] {
     }, "t3.main"),
     envelope("t3", {
       type: "turn.completed",
-      answer: "검증용 종합 분석 결과입니다. [e1]",
-      sources: [
-        {
-          n: 1,
-          id: "e1",
-          tool: "price_history",
-          label: "NVDA",
-          subject: "NVDA",
-          source: "self-test",
-          asOf: "2026-01-02",
-        },
-      ],
+      answer: reportPlainText(report),
+      report,
+      sources: [DETERMINISTIC_SOURCE],
       usage: ZERO_USAGE,
       durationMs: 2,
     }),

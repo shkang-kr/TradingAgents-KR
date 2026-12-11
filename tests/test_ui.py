@@ -120,7 +120,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.get_by_text("수정된 범위: 위험 요인을 먼저 검토해 줘", exact=True).wait_for()
 
         page.locator("#approve-plan").click()
-        page.get_by_text("한국어 리서치 보고서 결과입니다.", exact=False).wait_for()
+        page.get_by_text("한국어 투자 의견입니다.", exact=False).wait_for()
         assert page.locator("#report-title").text_content() == "리서치 보고서"
         report = page.locator("#report-body").text_content()
         assert "<img src=x onerror=alert(1)>" in report
@@ -142,7 +142,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.get_by_text("질문 범위: 핵심 위험만 다시 설명해 줘", exact=True).wait_for()
         assert page.locator("#progress-list li").count() == 0
         page.locator("#approve-plan").click()
-        page.get_by_text("한국어 리서치 보고서 결과입니다.", exact=False).wait_for()
+        page.get_by_text("한국어 투자 의견입니다.", exact=False).wait_for()
         assert page.locator("#progress-list li").count() == 3
 
         storage = page.evaluate("() => ({local: localStorage.length, session: sessionStorage.length})")

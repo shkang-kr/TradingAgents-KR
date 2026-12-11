@@ -20,9 +20,19 @@ export const KOREAN_OUTPUT =
 
 /** The closed deliverable choice made before planning starts. */
 export function outputIntentGuidance(intent: OutputIntent): string {
-  return intent === "report"
-    ? "The requested deliverable is a structured research report. Build the plan and final answer around concise sections for the conclusion, supporting evidence, risks, uncertainties, and cited sources."
-    : "The requested deliverable is a comprehensive analysis. Build the plan and final answer for breadth and depth across the relevant business, market, valuation, catalyst, and risk perspectives, while omitting perspectives that do not serve the question.";
+  const schema = intent === "report"
+    ? `{"schema_version":1,"format":"A","metadata":{"company":string|null,"ticker":string|null},"sections":{"key_metrics":[{"label":string|null,"value":string|null}],"investment_thesis":[{"text":string|null}],"upside_factors":[{"text":string|null}],"key_risks":[{"text":string|null}]}}`
+    : `{"schema_version":1,"format":"C","metadata":{"company":string|null,"ticker":string|null},"sections":{"executive_summary":[{"text":string|null}],"company_business_model":[{"text":string|null}],"industry_competition":[{"text":string|null}],"results_financial_condition":[{"text":string|null}],"valuation":[{"text":string|null}],"price_technical_analysis":[{"text":string|null}],"catalysts_and_risks":[{"text":string|null}],"monitoring_indicators":[{"text":string|null}]}}`;
+  const purpose = intent === "report"
+    ? "The requested deliverable is format A, a concise securities research report."
+    : "The requested deliverable is format C, a comprehensive company deep-dive.";
+  return [
+    purpose,
+    "In plan mode, write the proposed or revised plan as normal Korean prose and do not emit JSON.",
+    "When executing an approved plan, the final answer must be exactly one JSON object matching this schema, with no Markdown fence, preamble, trailing text, extra keys, or reordered top-level keys:",
+    schema,
+    "Every content value is plain text, never HTML or Markdown. Put evidence ids in the plain text immediately after the claims they support, such as [e7]. Use null or an empty array when information is unavailable; never invent a value. The application injects the report date and verified model, so do not add them to metadata.",
+  ].join(" ");
 }
 
 /** How results are cited and derived from, for an agent that has the compute and evidence tools. */

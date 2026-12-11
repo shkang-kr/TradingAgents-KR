@@ -21,7 +21,12 @@ def test_self_test_emits_complete_schema_v1_flow() -> None:
     assert types.count("plan.updated") == 2
     assert "tool.called" in types and "tool.completed" in types
     completed = [event for event in events if event["event"]["type"] == "turn.completed"]
-    assert any(event["event"].get("sources") for event in completed)
+    approved = [event["event"] for event in completed if event["event"].get("report")]
+    assert len(approved) == 1
+    assert approved[0]["report"]["format"] == "C"
+    assert approved[0]["report"]["metadata"]["verified_model"] == "deterministic-self-test"
+    assert "[1]" in approved[0]["answer"] and "[e1]" not in approved[0]["answer"]
+    assert approved[0].get("sources")
     assert events[-2]["event"]["type"] == "turn.started"
     assert result.stderr == ""
 

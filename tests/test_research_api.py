@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
-from fake_engine import FixtureEngine
+from fake_engine import FixtureEngine, structured_report_fixture
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
@@ -103,7 +103,19 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         events = stream_payloads(client, research_id)
         completed = [item["event"] for item in events if item.get("event", {}).get("type") == "turn.completed"]
         assert completed[-1]["sources"][0]["source"] == "javascript:alert(1)"
-        assert completed[-1]["answer"].endswith("[e1]")
+        assert completed[-1]["answer"].endswith("[1]")
+        assert "[e1]" not in completed[-1]["answer"]
+        assert completed[-1]["report"]["format"] == "C"
+        assert list(completed[-1]["report"]["sections"]) == [
+            "executive_summary",
+            "company_business_model",
+            "industry_competition",
+            "results_financial_condition",
+            "valuation",
+            "price_technical_analysis",
+            "catalysts_and_risks",
+            "monitoring_indicators",
+        ]
 
         response = client.post(
             f"/api/research/{research_id}/follow-up",
@@ -122,6 +134,7 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         assert research.revisions == []
         assert research.approved_plan == []
         assert research.answer is None
+        assert research.report is None
         assert research.sources == []
 
         response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
@@ -211,6 +224,18 @@ def test_verified_model_and_closed_analysis_type_are_enforced(monkeypatch, tmp_p
         research_id = start(client, analysis_type="report")
         wait_for_state(client, research_id, "awaiting_approval")
         assert engine.calls[0]["analysis_type"] == "report"
+        response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        assert response.status_code == 202
+        wait_for_state(client, research_id, "ready_for_followup")
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.report["format"] == "A"
+        assert list(research.report["sections"]) == [
+            "key_metrics",
+            "investment_thesis",
+            "upside_factors",
+            "key_risks",
+        ]
+        assert research.report["metadata"]["verified_model"] == "openai.gpt-5"
 
 
 def test_inactive_research_retention_is_bounded(monkeypatch, tmp_path: Path) -> None:
@@ -270,3 +295,26 @@ def test_event_envelope_validation_rejects_malformed_known_events() -> None:
         pass
     else:
         raise AssertionError("malformed plan event was accepted")
+
+    source = {
+        "n": 1,
+        "id": "e1",
+        "tool": "market_data",
+        "label": "NVDA",
+        "source": "fixture",
+    }
+    completion = {
+        **valid,
+        "event": {
+            "type": "turn.completed",
+            "answer": "검증 [1]",
+            "report": structured_report_fixture("report", "openai.gpt-5"),
+            "sources": [source],
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+            "durationMs": 1,
+        },
+    }
+    assert validate_event_envelope(completion) is completion
+    completion["event"]["report"]["format"] = "B"
+    with pytest.raises(BridgeError):
+        validate_event_envelope(completion)

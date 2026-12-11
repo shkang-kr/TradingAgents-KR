@@ -12,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .report_contract import ReportContractError, validate_structured_report
+
 
 class BridgeError(RuntimeError):
     pass
@@ -219,6 +221,11 @@ def _validate_known_event(event: dict[str, Any]) -> None:
         sources = event.get("sources", [])
         if not isinstance(sources, list) or any(not _valid_source(source) for source in sources):
             raise BridgeError("출처 이벤트가 올바르지 않습니다")
+        if "report" in event:
+            try:
+                validate_structured_report(event["report"], sources=sources)
+            except ReportContractError as error:
+                raise BridgeError("구조화 보고서가 올바르지 않습니다") from error
     elif event_type in {"turn.started", "model.text.delta", "model.reasoning.delta"}:
         required = "question" if event_type == "turn.started" else "text"
         if not isinstance(event.get(required), str):

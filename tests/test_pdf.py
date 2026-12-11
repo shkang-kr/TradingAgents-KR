@@ -109,7 +109,7 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     text = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert "NVDA를 한국어로 분석해 줘" in text
     assert "수정된 범위: 하방 위험을 포함해 줘" in text
-    assert "한국어 종합 분석 결과입니다" in text
+    assert "한국어 종합 분석 요약입니다" in text
     assert "[1]" in text
     assert "[e1]" not in text
     font_names = _font_names(reader)

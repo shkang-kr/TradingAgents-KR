@@ -22,7 +22,10 @@ describe("deterministic bridge self-test", () => {
     const report = selfTestTurnEvents("NVDA", "plan", "report");
     const approvedReport = selfTestTurnEvents("계획 실행", "approve", "report");
     expect(JSON.stringify(report)).toContain("리서치 보고서 구성");
-    expect(JSON.stringify(approvedReport)).toContain("검증용 리서치 보고서 결과");
+    const approvedEvent = approvedReport.find((item) => item.event.type === "turn.completed");
+    expect(approvedEvent?.event).toHaveProperty("report.format", "A");
+    expect(JSON.stringify(approvedEvent)).toContain("[1]");
+    expect(JSON.stringify(approvedEvent)).not.toContain("[e1]");
     const reportPrompt = mainPrompt({app: "tradingagents", missing: [], keyAdds: false, outputIntent: "report"});
     const comprehensivePrompt = mainPrompt({
       app: "tradingagents",
@@ -31,8 +34,10 @@ describe("deterministic bridge self-test", () => {
       outputIntent: "comprehensive",
     });
     expect(reportPrompt).toContain("in Korean");
-    expect(reportPrompt).toContain("structured research report");
-    expect(comprehensivePrompt).toContain("comprehensive analysis");
+    expect(reportPrompt).toContain('"format":"A"');
+    expect(reportPrompt).toContain("In plan mode");
+    expect(comprehensivePrompt).toContain('"format":"C"');
+    expect(comprehensivePrompt).toContain('"monitoring_indicators"');
   });
 
   test("emits one deterministic turn for each web phase", () => {

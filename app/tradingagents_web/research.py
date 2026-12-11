@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from .bridge import BridgeError
+from .report_contract import ReportContractError, validate_structured_report
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -56,6 +57,7 @@ class Research:
     approved_plan: list[str] = field(default_factory=list)
     revisions: list[str] = field(default_factory=list)
     answer: str | None = None
+    report: dict[str, Any] | None = None
     sources: list[dict[str, Any]] = field(default_factory=list)
     state: str = "planning"
     engine_session: str | None = None
@@ -141,6 +143,7 @@ class ResearchManager:
         research.approved_plan = []
         research.revisions = []
         research.answer = None
+        research.report = None
         research.sources = []
         await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
 
@@ -172,8 +175,20 @@ class ResearchManager:
             if event_type == "plan.updated":
                 research.plan = [step["text"] for step in event["steps"]]
             elif event_type == "turn.completed" and phase == "approve":
+                sources = list(event.get("sources", []))
+                selected_model = research.model.get("model")
+                try:
+                    report = validate_structured_report(
+                        event.get("report"),
+                        sources=sources,
+                        analysis_type=research.analysis_type,
+                        verified_model=selected_model if isinstance(selected_model, str) else None,
+                    )
+                except ReportContractError as error:
+                    raise BridgeError("구조화 보고서가 올바르지 않습니다") from error
                 research.answer = event["answer"]
-                research.sources = list(event.get("sources", []))
+                research.report = report
+                research.sources = sources
             failed = failed or event_type in {"turn.failed", "turn.cancelled"}
             if event_type in {"turn.failed", "agent.failed", "tool.failed", "compaction.failed"}:
                 original = envelope["event"]

@@ -10,6 +10,45 @@ from typing import Any
 from tradingagents_web.bridge import BridgeError
 
 
+def structured_report_fixture(analysis_type: str, model: str) -> dict[str, Any]:
+    metadata = {
+        "company": "NVIDIA <img src=x onerror=alert(1)>",
+        "ticker": "NVDA",
+        "report_date": "2026-01-02",
+        "verified_model": model,
+    }
+    def block(text: str) -> dict[str, Any]:
+        return {"text": text, "unavailable": False}
+
+    if analysis_type == "report":
+        return {
+            "schema_version": 1,
+            "format": "A",
+            "metadata": metadata,
+            "sections": {
+                "key_metrics": [{"label": "검증 지표", "value": "100 [1]", "unavailable": False}],
+                "investment_thesis": [block("한국어 투자 의견입니다. <script>alert(1)</script> [1]")],
+                "upside_factors": [block("한국어 상승 요인입니다. [1]")],
+                "key_risks": [block("한국어 핵심 위험입니다. [1]")],
+            },
+        }
+    return {
+        "schema_version": 1,
+        "format": "C",
+        "metadata": metadata,
+        "sections": {
+            "executive_summary": [block("한국어 종합 분석 요약입니다. <script>alert(1)</script> [1]")],
+            "company_business_model": [block("기업 및 비즈니스 모델입니다. [1]")],
+            "industry_competition": [block("산업 및 경쟁 분석입니다. [1]")],
+            "results_financial_condition": [block("실적 및 재무 상태입니다. [1]")],
+            "valuation": [block("가치 평가입니다. [1]")],
+            "price_technical_analysis": [block("주가 및 기술적 분석입니다. [1]")],
+            "catalysts_and_risks": [block("촉매 및 위험입니다. [1]")],
+            "monitoring_indicators": [block("모니터링 지표입니다. [1]")],
+        },
+    }
+
+
 class FixtureEngine:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -69,6 +108,7 @@ class FixtureEngine:
                 )
             )
         else:
+            report = structured_report_fixture(analysis_type, model["model"])
             await on_event(
                 self._event(
                     current_session,
@@ -117,10 +157,15 @@ class FixtureEngine:
                     {
                         "type": "turn.completed",
                         "answer": (
-                            "한국어 리서치 보고서 결과입니다. <img src=x onerror=alert(1)> [e1]"
+                            "기업: NVIDIA <img src=x onerror=alert(1)>\n"
+                            "티커: NVDA\n핵심 지표\n- 검증 지표: 100 [1]\n"
+                            "투자 의견\n- 한국어 투자 의견입니다. <script>alert(1)</script> [1]"
                             if analysis_type == "report"
-                            else "한국어 종합 분석 결과입니다. <img src=x onerror=alert(1)> [e1]"
+                            else "기업: NVIDIA <img src=x onerror=alert(1)>\n"
+                            "티커: NVDA\n요약\n- 한국어 종합 분석 요약입니다. "
+                            "<script>alert(1)</script> [1]"
                         ),
+                        "report": report,
                         "sources": [
                             {
                                 "n": 1,

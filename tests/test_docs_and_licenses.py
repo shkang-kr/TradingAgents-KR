@@ -102,6 +102,7 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
 
 def test_publishable_text_has_no_machine_specific_path() -> None:
     excluded = {
+        ".agents",
         ".git",
         ".venv",
         ".ruff_cache",
