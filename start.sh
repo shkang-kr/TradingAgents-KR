@@ -8,14 +8,19 @@ cd "$ROOT_DIR"
 
 OS=$(uname -s)
 ARCH=$(uname -m)
-case "$OS-$ARCH" in
-    Darwin-arm64|Darwin-x86_64|Linux-x86_64|Linux-aarch64) ;;
-    *)
-        printf '지원하지 않는 운영체제 또는 CPU입니다: %s %s\n' "$OS" "$ARCH" >&2
-        printf '%s\n' 'macOS 또는 Linux용 GitHub Release 파일을 확인하세요.' >&2
-        exit 1
-        ;;
-esac
+if [ -e "$ROOT_DIR/.git" ]; then
+    case "$OS-$ARCH" in
+        Darwin-arm64|Darwin-x86_64|Linux-x86_64|Linux-aarch64) ;;
+        *)
+            printf '지원하지 않는 운영체제 또는 CPU입니다: %s %s\n' "$OS" "$ARCH" >&2
+            exit 1
+            ;;
+    esac
+elif [ "$OS-$ARCH" != 'Darwin-arm64' ]; then
+    printf '이 배포 파일은 macOS Apple Silicon 전용입니다: %s %s\n' "$OS" "$ARCH" >&2
+    printf '%s\n' 'darwin-arm64용 GitHub Release 압축 파일은 다른 플랫폼에서 실행할 수 없습니다.' >&2
+    exit 1
+fi
 
 find_python() {
     for candidate in python3.11 python3; do

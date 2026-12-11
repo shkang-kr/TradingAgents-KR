@@ -37,6 +37,43 @@ def test_launchers_are_portable_local_and_executable() -> None:
         assert forbidden not in combined
 
 
+def test_release_launcher_rejects_unsupported_hosts_before_setup(tmp_path: Path) -> None:
+    for os_name, architecture in (
+        ("Darwin", "x86_64"),
+        ("Linux", "x86_64"),
+        ("Linux", "aarch64"),
+    ):
+        release = tmp_path / f"release-{os_name}-{architecture}"
+        fake_bin = release / "fake-bin"
+        fake_bin.mkdir(parents=True)
+        shutil.copy2(ROOT / "start.sh", release / "start.sh")
+        marker = release / "python-called"
+        (fake_bin / "uname").write_text(
+            "#!/bin/sh\n"
+            f"case \"$1\" in -s) printf '%s\\n' '{os_name}' ;; -m) printf '%s\\n' '{architecture}' ;; esac\n"
+        )
+        (fake_bin / "python3.11").write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 99\n")
+        (fake_bin / "uname").chmod(0o755)
+        (fake_bin / "python3.11").chmod(0o755)
+
+        environment = os.environ.copy()
+        environment["PATH"] = f"{fake_bin}{os.pathsep}{environment['PATH']}"
+        result = subprocess.run(
+            [str(release / "start.sh")],
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=10,
+            env=environment,
+        )
+
+        assert result.returncode != 0
+        assert "macOS Apple Silicon 전용" in result.stderr
+        assert "darwin-arm64" in result.stderr
+        assert not marker.exists()
+        assert not (release / ".venv").exists()
+
+
 def test_missing_release_engine_fails_without_external_search(tmp_path: Path) -> None:
     release = tmp_path / "TradingAgents Web release"
     (release / "scripts").mkdir(parents=True)
