@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to add OpenAI Responses API support.
 /**
  * The model providers: the one place that knows how each builds a client, names its replay data,
  * finds a model's context window and samples. Everything else asks the registry for a route's

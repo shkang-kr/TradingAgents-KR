@@ -6,11 +6,13 @@ import json
 import time
 from pathlib import Path
 
+import pytest
 from fake_engine import FixtureEngine
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError, validate_event_envelope
+from tradingagents_web.instance_lock import InstanceAlreadyRunning
 from tradingagents_web.private_file import write_private_json
 
 HEADERS = {"Origin": ORIGIN, REQUEST_HEADER: "1"}
@@ -227,6 +229,28 @@ def test_inactive_research_retention_is_bounded(monkeypatch, tmp_path: Path) -> 
         assert client.get(f"/api/research/{research_ids[2]}/events", params={"once": "true"}).status_code == 200
         assert engine.purge_count == 1
         assert engine.deleted_sessions == ["fixture-session"]
+
+
+def test_duplicate_start_does_not_purge_running_instance_sessions(monkeypatch, tmp_path: Path) -> None:
+    running_engine = FixtureEngine()
+    duplicate_engine = FixtureEngine()
+    running_client = configured_client(monkeypatch, tmp_path, running_engine)
+    duplicate_client = configured_client(monkeypatch, tmp_path, duplicate_engine)
+
+    with running_client as running:
+        running.get("/")
+        research_id = start(running)
+        wait_for_state(running, research_id, "awaiting_approval")
+
+        with pytest.raises(InstanceAlreadyRunning), duplicate_client:
+            pass
+
+        assert duplicate_engine.purge_count == 0
+        assert running.get(f"/api/research/{research_id}").status_code == 200
+
+    replacement_engine = FixtureEngine()
+    with configured_client(monkeypatch, tmp_path, replacement_engine):
+        assert replacement_engine.purge_count == 1
 
 
 def test_event_envelope_validation_rejects_malformed_known_events() -> None:

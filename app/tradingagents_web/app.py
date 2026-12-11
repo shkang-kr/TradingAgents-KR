@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .bridge import BridgeError, EngineBridge
+from .instance_lock import InstanceLock
 from .paths import state_home
 from .pdf import ReportContent, build_report_pdf
 from .research import (
@@ -92,13 +93,20 @@ def create_app(
     engine = EngineBridge(home)
     credential_verifier = verifier or engine
     manager = ResearchManager(research_engine or engine)
+    instance_lock = InstanceLock(home / "instance.lock")
     session_token = secrets.token_urlsafe(32)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):  # type: ignore[no-untyped-def]
-        await manager.start()
-        yield
-        await manager.close()
+        instance_lock.acquire()
+        try:
+            await manager.start()
+            try:
+                yield
+            finally:
+                await manager.close()
+        finally:
+            instance_lock.release()
 
     app = FastAPI(
         title="TradingAgents Web",

@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to add OpenAI Responses API support.
 /**
  * Models served through OpenAI-compatible Chat Completions or Responses endpoints. The API shape,
  * endpoint and model come from configuration; Chat Completions remains the default.

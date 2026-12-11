@@ -23,13 +23,20 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     assert "SIL OPEN FONT LICENSE Version 1.1" in font_license
     assert "TradingAgents v1.0.2" in notice
     assert "Nanum Gothic" in notice
-    assert "engine/vendor/tradingagents/src/engine/factory.ts" in notice
-    assert "engine/vendor/tradingagents/src/agents/prompts.ts" in notice
-    for relative in (
+    expected_modified = {
         "engine/vendor/tradingagents/src/agents/prompts.ts",
         "engine/vendor/tradingagents/src/config/credentials.ts",
         "engine/vendor/tradingagents/src/engine/factory.ts",
-    ):
+        "engine/vendor/tradingagents/src/models/openai-compatible.ts",
+        "engine/vendor/tradingagents/src/models/providers.ts",
+    }
+    listed_modified = {
+        line.removeprefix("- ")
+        for line in notice.splitlines()
+        if line.startswith("- engine/vendor/tradingagents/")
+    }
+    assert listed_modified == expected_modified
+    for relative in listed_modified:
         derived = (ROOT / relative).read_text()
         assert "Modified by TradingAgents Web contributors" in derived
         assert "Copyright 2026 Tauric Research" in derived
