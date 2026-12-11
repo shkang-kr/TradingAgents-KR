@@ -75,7 +75,7 @@ PDF는 메모리에서 만들어져 브라우저로 전송됩니다. 애플리�
 상태 위치:
 
 - macOS: `~/Library/Application Support/TradingAgents Web`
-- Linux: `${XDG_STATE_HOME:-~/.local/state}/tradingagents-web`
+- Linux: `${XDG_DATA_HOME:-~/.local/share}/tradingagents-web`
 
 ## 보안과 개인정보 보호
 
