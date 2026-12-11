@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>TradingAgents Research</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="TradingAgents Research 홈">TradingAgents Research</a>
+    <p class="edition">KOREAN EDITION<br>UNITED STATES EQUITIES</p>
+    <nav aria-label="주요 메뉴">
+      <button class="nav-button" id="new-research" type="button">새 리서치</button>
+      <button class="nav-button" id="open-settings" type="button">설정</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="research-view" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow">INDEPENDENT MARKET INTELLIGENCE</p>
+        <h1 id="hero-title">미국 증권을<br>더 깊게 읽습니다.</h1>
+        <p class="dek">종목이나 시장 질문을 입력하세요. TradingAgents가 조사 계획을 먼저 제안하고, 승인한 범위대로 분석합니다.</p>
+      </div>
+
+      <form class="question-card" id="research-form">
+        <div class="question-head">
+          <div>
+            <p class="eyebrow">NEW RESEARCH</p>
+            <h2>무엇을 분석할까요?</h2>
+          </div>
+          <label class="model-field">사용 모델
+            <select id="model-select" name="model" required aria-describedby="model-help">
+              <option value="openai.gpt-5">GPT-5</option>
+              <option value="openai.gpt-5-mini">GPT-5 Mini</option>
+            </select>
+          </label>
+        </div>
+        <p class="visually-hidden" id="model-help">분석을 시작하기 전에 사용할 모델을 선택하세요.</p>
+        <label class="visually-hidden" for="question">종목 또는 질문</label>
+        <textarea id="question" name="question" maxlength="10000" required placeholder="예: NVDA의 밸류에이션과 주요 위험을 종합 분석해 줘"></textarea>
+        <div class="question-actions">
+          <p>티커와 자연어 질문을 모두 입력할 수 있습니다.</p>
+          <button class="primary" type="submit">조사 계획 만들기 <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </section>
+
+    <section class="workspace hidden" id="workspace" aria-labelledby="workspace-title">
+      <aside class="workspace-side">
+        <p class="eyebrow">RESEARCH DESK</p>
+        <h2 id="workspace-title">분석 진행</h2>
+        <ol class="stage-list">
+          <li data-stage="plan"><span>1</span><div><strong>조사 계획</strong><small>범위 확인과 수정</small></div></li>
+          <li data-stage="run"><span>2</span><div><strong>에이전트 분석</strong><small>자료 수집과 종합</small></div></li>
+          <li data-stage="report"><span>3</span><div><strong>리서치 보고서</strong><small>본문과 인용</small></div></li>
+        </ol>
+        <button class="secondary cancel hidden" id="cancel-turn" type="button">현재 분석 중지</button>
+      </aside>
+
+      <div class="workspace-main">
+        <div class="workspace-heading">
+          <div>
+            <p class="eyebrow" id="workspace-kicker">PLAN MODE</p>
+            <h2 id="research-title">조사 범위를 준비하고 있습니다</h2>
+          </div>
+          <span class="status-pill" id="status" role="status" aria-live="polite">준비 중</span>
+        </div>
+
+        <section class="panel" id="plan-panel" aria-labelledby="plan-title">
+          <div class="panel-heading"><h3 id="plan-title" tabindex="-1">제안된 조사 계획</h3><span>승인 전에는 분석을 실행하지 않습니다.</span></div>
+          <ol class="plan-list" id="plan-list"></ol>
+          <form id="revision-form" class="revision-form">
+            <label for="revision">범위 수정 요청</label>
+            <textarea id="revision" maxlength="10000" placeholder="예: 경쟁사 비교보다 현금흐름과 하방 위험을 먼저 검토해 줘"></textarea>
+            <div class="button-row">
+              <button class="secondary" type="submit">계획 다시 만들기</button>
+              <button class="primary" id="approve-plan" type="button">이 계획으로 분석 <span aria-hidden="true">→</span></button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel hidden" id="progress-panel" aria-labelledby="progress-title">
+          <div class="panel-heading"><h3 id="progress-title">분석 진행 상황</h3><span>TradingAgents의 원래 분석 구조를 따릅니다.</span></div>
+          <ul class="progress-list" id="progress-list" aria-live="polite"></ul>
+        </section>
+
+        <article class="report hidden" id="report-panel" aria-labelledby="report-title">
+          <header class="report-heading">
+            <div><p class="eyebrow">RESEARCH REPORT</p><h2 id="report-title" tabindex="-1">종합 분석</h2></div>
+            <button class="secondary" id="pdf-button" type="button" disabled title="PDF 출력은 다음 기능에서 제공됩니다">PDF 출력</button>
+          </header>
+          <div class="report-body" id="report-body"></div>
+          <section class="sources" aria-labelledby="sources-title">
+            <h3 id="sources-title">Sources</h3>
+            <ol id="source-list"></ol>
+          </section>
+          <form class="followup" id="followup-form">
+            <label for="followup">이 보고서에 이어서 질문하기</label>
+            <div><input id="followup" maxlength="10000" required placeholder="예: 가장 큰 하방 위험만 다시 설명해 줘"><button class="primary" type="submit">후속 계획 만들기</button></div>
+          </form>
+        </article>
+
+        <div class="error-box hidden" id="error-box" role="alert" tabindex="-1"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" class="dialog-close"><button type="submit" aria-label="설정 닫기">×</button></form>
+    <div class="settings-layout">
+      <aside>
+        <p class="eyebrow">SETTINGS</p>
+        <h2 id="settings-title">연결 및 설정</h2>
+        <p>키는 이 컴퓨터에만 저장되고 브라우저에는 남지 않습니다. 저장 후에는 전체 값을 다시 표시하지 않습니다.</p>
+        <div class="secure-note">브라우저 저장소와 분석 로그에는 키를 기록하지 않습니다.</div>
+      </aside>
+      <div class="settings-main">
+        <header><p class="eyebrow">CONNECTIONS</p><h2>데이터와 모델 연결</h2></header>
+        <div class="connection-grid">
+          <form class="connection-card" id="tauric-form">
+            <div class="card-title"><div><h3>Tauric 데이터</h3><p>재무제표, 공시, 뉴스, 시장 데이터</p></div><span class="badge" id="tauric-status">연결 필요</span></div>
+            <label for="tauric-key">Tauric API Key</label>
+            <input id="tauric-key" type="password" minlength="8" maxlength="4096" autocomplete="new-password" placeholder="키를 붙여넣으세요">
+            <button class="primary" type="submit">키 저장 및 연결 확인</button>
+          </form>
+          <form class="connection-card" id="model-form">
+            <div class="card-title"><div><h3>Amazon Bedrock</h3><p>OpenAI Responses API 모델 추론</p></div><span class="badge" id="bedrock-status">연결 필요</span></div>
+            <label for="model-key">Bedrock API Key</label>
+            <input id="model-key" type="password" minlength="8" maxlength="4096" autocomplete="new-password" placeholder="키를 붙여넣으세요">
+            <label for="endpoint">Endpoint</label>
+            <input id="endpoint" type="url" required value="https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1">
+            <label for="settings-model">확인할 모델</label>
+            <select id="settings-model"><option value="openai.gpt-5">GPT-5</option><option value="openai.gpt-5-mini">GPT-5 Mini</option></select>
+            <button class="primary" type="submit">키 저장 및 연결 확인</button>
+          </form>
+        </div>
+        <p class="settings-message" id="settings-message" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

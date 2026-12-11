@@ -62,5 +62,13 @@ class SettingsStore:
             },
         }
 
+    def research_model(self, selected_model: str) -> dict[str, Any] | None:
+        settings = read_private_json(self.settings_path) or {}
+        credentials = read_private_json(self.credentials_path) or {}
+        endpoint = settings.get("model_endpoint")
+        if not isinstance(credentials.get("model"), str) or not isinstance(endpoint, str):
+            return None
+        return {"baseURL": endpoint, "model": selected_model}
+
     def save_model_metadata(self, *, endpoint: str, model: str) -> None:
         write_private_json(self.settings_path, {"model_endpoint": endpoint, "model": model})

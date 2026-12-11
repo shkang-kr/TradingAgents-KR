@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 
 class BridgeError(RuntimeError):
@@ -19,10 +21,14 @@ class EngineBridge:
         root = Path(__file__).resolve().parents[2]
         self.home = home
         self.executable = executable or root / "engine" / "dist-bin" / "tradingagents-web-engine"
+        self._processes: set[asyncio.subprocess.Process] = set()
 
-    def _request(self, payload: dict[str, Any], secret: str) -> dict[str, Any]:
+    def _environment(self) -> dict[str, str]:
         environment = os.environ.copy()
         environment["TRADINGAGENTS_WEB_HOME"] = str(self.home)
+        return environment
+
+    def _request(self, payload: dict[str, Any], secret: str) -> dict[str, Any]:
         try:
             process = subprocess.run(
                 [str(self.executable)],
@@ -31,7 +37,7 @@ class EngineBridge:
                 capture_output=True,
                 timeout=25,
                 check=False,
-                env=environment,
+                env=self._environment(),
             )
         except (OSError, subprocess.SubprocessError) as error:
             raise BridgeError("엔진 확인 요청을 완료하지 못했습니다") from error
@@ -61,3 +67,168 @@ class EngineBridge:
             },
             candidate,
         )
+
+    async def stream_turn(
+        self,
+        *,
+        request_id: str,
+        question: str,
+        phase: str,
+        model: dict[str, Any],
+        session: str | None,
+        on_event: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> str:
+        command = {
+            "command": "turn",
+            "requestId": request_id,
+            "question": question,
+            "phase": phase,
+            "model": model,
+            **({"session": session} if session else {}),
+        }
+        try:
+            process = await asyncio.create_subprocess_exec(
+                str(self.executable),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=self._environment(),
+            )
+        except OSError as error:
+            raise BridgeError("분석 엔진을 시작하지 못했습니다") from error
+        self._processes.add(process)
+        stderr_task = asyncio.create_task(_drain(process.stderr))
+        completed_session: str | None = None
+        try:
+            assert process.stdin is not None
+            assert process.stdout is not None
+            process.stdin.write((json.dumps(command, ensure_ascii=False) + "\n").encode())
+            await process.stdin.drain()
+            process.stdin.close()
+            await process.stdin.wait_closed()
+            while line := await process.stdout.readline():
+                response = _parse_response(line, request_id)
+                if "event" in response:
+                    await on_event(validate_event_envelope(response["event"]))
+                elif response.get("done") is True and isinstance(response.get("session"), str):
+                    completed_session = response["session"]
+                else:
+                    raise BridgeError("분석 엔진 응답이 올바르지 않습니다")
+            return_code = await process.wait()
+            await stderr_task
+            if return_code != 0 or completed_session is None:
+                raise BridgeError("분석 엔진 요청이 실패했습니다")
+            return completed_session
+        except asyncio.CancelledError:
+            await _stop(process)
+            raise
+        except (BridgeError, OSError, UnicodeError):
+            await _stop(process)
+            raise BridgeError("분석 엔진 요청이 실패했습니다") from None
+        finally:
+            if not stderr_task.done():
+                stderr_task.cancel()
+                await asyncio.gather(stderr_task, return_exceptions=True)
+            self._processes.discard(process)
+
+    async def cancel_all(self) -> None:
+        await asyncio.gather(*(_stop(process) for process in tuple(self._processes)), return_exceptions=True)
+
+
+async def _drain(stream: asyncio.StreamReader | None) -> None:
+    if stream is None:
+        return
+    while await stream.read(8192):
+        pass
+
+
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is not None:
+        return
+    process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), timeout=3)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+
+
+def _parse_response(line: bytes, request_id: str) -> dict[str, Any]:
+    if len(line) > 4_000_000:
+        raise BridgeError("분석 엔진 응답이 너무 큽니다")
+    try:
+        value = json.loads(line.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise BridgeError("분석 엔진 응답을 읽지 못했습니다") from error
+    if not isinstance(value, dict) or value.get("ok") is not True:
+        raise BridgeError("분석 엔진이 요청을 거부했습니다")
+    if value.get("requestId") != request_id:
+        raise BridgeError("분석 엔진 응답 식별자가 올바르지 않습니다")
+    return value
+
+
+def validate_event_envelope(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.get("v") != 1:
+        raise BridgeError("지원하지 않는 이벤트 형식입니다")
+    seq = value.get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
+        raise BridgeError("이벤트 순서가 올바르지 않습니다")
+    timestamp = value.get("ts")
+    try:
+        if not isinstance(timestamp, str):
+            raise ValueError
+        datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise BridgeError("이벤트 시간이 올바르지 않습니다") from error
+    for name in ("session",):
+        if not isinstance(value.get(name), str) or not value[name]:
+            raise BridgeError("이벤트 세션이 올바르지 않습니다")
+    for name in ("turn", "run", "parent"):
+        if name in value and (not isinstance(value[name], str) or not value[name]):
+            raise BridgeError("이벤트 식별자가 올바르지 않습니다")
+    event = value.get("event")
+    if not isinstance(event, dict) or not isinstance(event.get("type"), str) or not event["type"]:
+        raise BridgeError("이벤트 내용이 올바르지 않습니다")
+    _validate_known_event(event)
+    return value
+
+
+def _validate_known_event(event: dict[str, Any]) -> None:
+    event_type = event["type"]
+    if event_type == "plan.updated":
+        steps = event.get("steps")
+        if not isinstance(steps, list) or any(
+            not isinstance(step, dict)
+            or not isinstance(step.get("text"), str)
+            or step.get("status") not in {"pending", "active", "done", "skipped"}
+            for step in steps
+        ):
+            raise BridgeError("계획 이벤트가 올바르지 않습니다")
+    elif event_type == "turn.completed":
+        if not isinstance(event.get("answer"), str):
+            raise BridgeError("완료 이벤트가 올바르지 않습니다")
+        sources = event.get("sources", [])
+        if not isinstance(sources, list) or any(not _valid_source(source) for source in sources):
+            raise BridgeError("출처 이벤트가 올바르지 않습니다")
+    elif event_type in {"turn.started", "model.text.delta", "model.reasoning.delta"}:
+        required = "question" if event_type == "turn.started" else "text"
+        if not isinstance(event.get(required), str):
+            raise BridgeError("텍스트 이벤트가 올바르지 않습니다")
+    elif event_type in {"agent.started", "tool.called", "tool.completed"}:
+        required = {
+            "agent.started": ("agent",),
+            "tool.called": ("call", "name", "label"),
+            "tool.completed": ("call", "summary"),
+        }[event_type]
+        if any(not isinstance(event.get(name), str) for name in required):
+            raise BridgeError("진행 이벤트가 올바르지 않습니다")
+
+
+def _valid_source(source: Any) -> bool:
+    return (
+        isinstance(source, dict)
+        and isinstance(source.get("n"), int)
+        and not isinstance(source.get("n"), bool)
+        and source["n"] > 0
+        and all(isinstance(source.get(name), str) for name in ("id", "tool", "label", "source"))
+    )

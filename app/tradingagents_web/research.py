@@ -1,0 +1,194 @@
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
+
+from .bridge import BridgeError
+
+EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class ResearchEngine(Protocol):
+    async def stream_turn(
+        self,
+        *,
+        request_id: str,
+        question: str,
+        phase: str,
+        model: dict[str, Any],
+        session: str | None,
+        on_event: EventCallback,
+    ) -> str: ...
+
+    async def cancel_all(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class StreamItem:
+    id: int
+    data: dict[str, Any]
+
+
+@dataclass
+class Research:
+    id: str
+    owner: str
+    model: dict[str, Any]
+    state: str = "planning"
+    engine_session: str | None = None
+    active: bool = False
+    task: asyncio.Task[None] | None = None
+    events: deque[StreamItem] = field(default_factory=lambda: deque(maxlen=500))
+    next_event_id: int = 1
+    condition: asyncio.Condition = field(default_factory=asyncio.Condition)
+
+    async def publish(self, data: dict[str, Any]) -> None:
+        async with self.condition:
+            self.events.append(StreamItem(self.next_event_id, data))
+            self.next_event_id += 1
+            self.condition.notify_all()
+
+
+class ResearchNotFound(LookupError):
+    pass
+
+
+class ResearchBusy(RuntimeError):
+    pass
+
+
+class ResearchStateError(RuntimeError):
+    pass
+
+
+class ResearchManager:
+    def __init__(self, engine: ResearchEngine) -> None:
+        self.engine = engine
+        self.researches: dict[str, Research] = {}
+
+    async def create(self, *, owner: str, question: str, model: dict[str, Any]) -> Research:
+        research = Research(id=secrets.token_urlsafe(18), owner=owner, model=model)
+        self.researches[research.id] = research
+        await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
+        return research
+
+    def get(self, research_id: str, owner: str) -> Research:
+        research = self.researches.get(research_id)
+        if research is None or not secrets.compare_digest(research.owner, owner):
+            raise ResearchNotFound(research_id)
+        return research
+
+    async def revise(self, research: Research, revision: str) -> None:
+        if research.state != "awaiting_approval":
+            raise ResearchStateError("plan is not awaiting revision")
+        await self._start(research, question=revision, phase="revise", next_state="awaiting_approval")
+
+    async def approve(self, research: Research) -> None:
+        if research.state != "awaiting_approval":
+            raise ResearchStateError("plan is not awaiting approval")
+        await self._start(research, question="승인", phase="approve", next_state="ready_for_followup")
+
+    async def follow_up(self, research: Research, question: str) -> None:
+        if research.state != "ready_for_followup":
+            raise ResearchStateError("report is not ready for a follow-up")
+        await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
+
+    async def cancel(self, research: Research) -> None:
+        if not research.active or research.task is None:
+            raise ResearchStateError("no turn is running")
+        research.task.cancel()
+        await asyncio.gather(research.task, return_exceptions=True)
+
+    async def _start(self, research: Research, *, question: str, phase: str, next_state: str) -> None:
+        if research.active:
+            raise ResearchBusy("a turn is already running")
+        research.active = True
+        research.state = "running"
+        await research.publish({"type": "web.state", "state": "running", "phase": phase})
+        research.task = asyncio.create_task(
+            self._run(research, question=question, phase=phase, next_state=next_state),
+            name=f"research-{research.id}",
+        )
+
+    async def _run(self, research: Research, *, question: str, phase: str, next_state: str) -> None:
+        failed = False
+
+        async def on_event(envelope: dict[str, Any]) -> None:
+            nonlocal failed
+            event_type = envelope["event"]["type"]
+            failed = failed or event_type in {"turn.failed", "turn.cancelled"}
+            if event_type in {"turn.failed", "agent.failed", "tool.failed", "compaction.failed"}:
+                original = envelope["event"]
+                error = original.get("error", {})
+                envelope = {
+                    **envelope,
+                    "event": {
+                        **original,
+                        "error": {
+                            "kind": error.get("kind", "failed"),
+                            "message": "분석 단계에서 오류가 발생했습니다.",
+                            **({"code": error["code"]} if isinstance(error.get("code"), str) else {}),
+                        },
+                    },
+                }
+            await research.publish(envelope)
+
+        try:
+            session = await self.engine.stream_turn(
+                request_id=secrets.token_urlsafe(12),
+                question=question,
+                phase=phase,
+                model=research.model,
+                session=research.engine_session,
+                on_event=on_event,
+            )
+            research.engine_session = session
+            research.state = "error" if failed else next_state
+            await research.publish({"type": "web.state", "state": research.state, "phase": phase})
+        except asyncio.CancelledError:
+            research.state = "cancelled"
+            await research.publish({"type": "web.state", "state": "cancelled", "phase": phase})
+        except BridgeError:
+            research.state = "error"
+            await research.publish(
+                {
+                    "type": "web.error",
+                    "message": "분석 엔진 요청을 완료하지 못했습니다.",
+                }
+            )
+            await research.publish({"type": "web.state", "state": "error", "phase": phase})
+        finally:
+            research.active = False
+
+    async def stream(self, research: Research, after: int = 0, *, once: bool = False) -> AsyncIterator[str]:
+        cursor = max(after, 0)
+        yield "retry: 1500\n\n"
+        while True:
+            async with research.condition:
+                pending = [item for item in research.events if item.id > cursor]
+                if not pending:
+                    if once:
+                        return
+                    await research.condition.wait()
+                    continue
+            for item in pending:
+                cursor = item.id
+                payload = json.dumps(item.data, ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {item.id}\ndata: {payload}\n\n"
+            if once:
+                return
+
+    async def close(self) -> None:
+        tasks = [research.task for research in self.researches.values() if research.task and not research.task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await self.engine.cancel_all()

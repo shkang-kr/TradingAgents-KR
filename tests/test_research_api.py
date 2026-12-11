@@ -1,0 +1,173 @@
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+
+import json
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from fake_engine import FixtureEngine
+from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
+from tradingagents_web.bridge import BridgeError, validate_event_envelope
+from tradingagents_web.private_file import write_private_json
+
+HEADERS = {"Origin": ORIGIN, REQUEST_HEADER: "1"}
+
+
+class RejectingVerifier:
+    def verify_tauric(self, candidate: str) -> None:
+        raise BridgeError("rejected")
+
+    def verify_model(self, candidate: str, base_url: str, model: str) -> None:
+        raise BridgeError("rejected")
+
+
+def configured_client(monkeypatch, tmp_path: Path, engine: FixtureEngine):
+    monkeypatch.setenv("TRADINGAGENTS_WEB_HOME", str(tmp_path))
+    write_private_json(tmp_path / "credentials.json", {"model": "sentinel-model-secret"})
+    write_private_json(
+        tmp_path / "settings.json",
+        {
+            "model_endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "model": "openai.gpt-5",
+        },
+    )
+    return TestClient(
+        create_app(verifier=RejectingVerifier(), research_engine=engine),
+        base_url=ORIGIN,
+    )
+
+
+def wait_for_state(client: TestClient, research_id: str, expected: str) -> dict:
+    for _ in range(100):
+        response = client.get(f"/api/research/{research_id}")
+        assert response.status_code == 200
+        payload = response.json()
+        if payload["state"] == expected and not payload["active"]:
+            return payload
+        time.sleep(0.01)
+    raise AssertionError(f"research did not reach {expected}")
+
+
+def stream_payloads(client: TestClient, research_id: str, **kwargs) -> list[dict]:
+    response = client.get(f"/api/research/{research_id}/events", params={"once": "true", **kwargs})
+    assert response.status_code == 200
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+def start(client: TestClient, question: str = "NVDA를 분석해 줘") -> str:
+    response = client.post(
+        "/api/research",
+        json={"question": question, "model": "openai.gpt-5"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 202
+    return response.json()["research_id"]
+
+
+def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        events = stream_payloads(client, research_id)
+        assert any(item.get("event", {}).get("type") == "plan.updated" for item in events)
+
+        response = client.post(
+            f"/api/research/{research_id}/revise",
+            json={"revision": "위험 요인을 먼저 검토해 줘"},
+            headers=HEADERS,
+        )
+        assert response.status_code == 202
+        wait_for_state(client, research_id, "awaiting_approval")
+
+        response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        assert response.status_code == 202
+        wait_for_state(client, research_id, "ready_for_followup")
+        events = stream_payloads(client, research_id)
+        completed = [item["event"] for item in events if item.get("event", {}).get("type") == "turn.completed"]
+        assert completed[-1]["sources"][0]["source"] == "javascript:alert(1)"
+        assert completed[-1]["answer"].endswith("[e1]")
+
+        response = client.post(
+            f"/api/research/{research_id}/follow-up",
+            json={"question": "핵심 위험을 다시 설명해 줘"},
+            headers=HEADERS,
+        )
+        assert response.status_code == 202
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert [call["phase"] for call in engine.calls] == ["plan", "revise", "approve", "plan"]
+        assert engine.calls[0]["session"] is None
+        assert all(call["session"] == "fixture-session" for call in engine.calls[1:])
+
+
+def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        first = client.get(f"/api/research/{research_id}/events", params={"once": "true"})
+        ids = [int(line[4:]) for line in first.text.splitlines() if line.startswith("id: ")]
+        assert ids
+        reconnect = client.get(
+            f"/api/research/{research_id}/events",
+            params={"once": "true"},
+            headers={"Last-Event-ID": str(ids[-2])},
+        )
+        replayed = [int(line[4:]) for line in reconnect.text.splitlines() if line.startswith("id: ")]
+        assert replayed == [ids[-1]]
+
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "ready_for_followup")
+        client.post(
+            f"/api/research/{research_id}/follow-up",
+            json={"question": "중지 대기"},
+            headers=HEADERS,
+        )
+        response = client.post(
+            f"/api/research/{research_id}/follow-up",
+            json={"question": "동시에 실행"},
+            headers=HEADERS,
+        )
+        assert response.status_code == 409
+        response = client.post(f"/api/research/{research_id}/cancel", headers=HEADERS)
+        assert response.status_code == 200
+        assert response.json()["state"] == "cancelled"
+        assert engine.cancelled is True
+
+
+def test_bridge_errors_are_sanitized_and_resource_reads_need_cookie(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client, "오류 유발")
+        wait_for_state(client, research_id, "error")
+        text = client.get(f"/api/research/{research_id}/events", params={"once": "true"}).text
+        assert "sentinel-private-provider-error" not in text
+        assert "분석 엔진 요청을 완료하지 못했습니다" in text
+
+        isolated = TestClient(client.app, base_url=ORIGIN)
+        response = isolated.get(f"/api/research/{research_id}")
+        assert response.status_code == 403
+
+
+def test_event_envelope_validation_rejects_malformed_known_events() -> None:
+    valid = {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-01-02T15:04:05.000Z",
+        "session": "fixture-session",
+        "turn": "t1",
+        "event": {"type": "plan.updated", "steps": [{"text": "자료 조사", "status": "pending"}]},
+    }
+    assert validate_event_envelope(valid) is valid
+    malformed = {**valid, "event": {"type": "plan.updated", "steps": [{"text": 7, "status": "pending"}]}}
+    try:
+        validate_event_envelope(malformed)
+    except BridgeError:
+        pass
+    else:
+        raise AssertionError("malformed plan event was accepted")
