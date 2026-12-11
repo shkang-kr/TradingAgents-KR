@@ -234,7 +234,7 @@ def create_app(
     @app.get("/api/research/{research_id}/pdf")
     async def research_pdf(request: Request, research_id: str) -> StreamingResponse:
         research = _owned_research(request, manager, research_id, session_token)
-        if research.state != "ready_for_followup" or research.report is None or research.answer is None:
+        if research.state != "ready_for_followup" or research.report is None:
             raise HTTPException(status_code=409, detail="보고서가 완성된 뒤 PDF를 만들 수 있습니다")
         preferences = store.pdf_preferences()
         model = research.model.get("model")
@@ -245,7 +245,7 @@ def create_app(
             created_at=research.created_at,
             approved_scope=research.approved_plan,
             revisions=research.revisions,
-            answer=research.answer,
+            report=research.report,
             sources=research.sources,
         )
         try:

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import time
 import warnings
@@ -10,12 +11,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fake_engine import FixtureEngine
+from fake_engine import FixtureEngine, structured_report_fixture
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.pdf import ReportContent, build_report_pdf
 from tradingagents_web.private_file import write_private_json
+from tradingagents_web.report_contract import UNAVAILABLE_TEXT
 
 HEADERS = {"Origin": ORIGIN, REQUEST_HEADER: "1"}
 
@@ -44,6 +46,34 @@ def _font_names(reader: PdfReader) -> set[str]:
         for font in fonts.values():
             names.add(str(font.get_object().get("/BaseFont", "")))
     return names
+
+
+def _pdf_text(payload: bytes) -> tuple[PdfReader, str]:
+    reader = PdfReader(io.BytesIO(payload))
+    return reader, "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+def _content(analysis_type: str) -> ReportContent:
+    model = "openai.gpt-5"
+    return ReportContent(
+        question="미국 주식 분석",
+        model=model,
+        analysis_type=analysis_type,
+        created_at=datetime(2026, 1, 2, tzinfo=UTC),
+        approved_scope=["승인된 범위"],
+        revisions=["수정 사항"],
+        report=structured_report_fixture(analysis_type, model),
+        sources=[
+            {
+                "n": 1,
+                "id": "e1",
+                "label": "NVDA <script>alert(1)</script>",
+                "tool": "market_data",
+                "source": "javascript:alert(1)",
+                "asOf": "2026-01-02",
+            }
+        ],
+    )
 
 
 def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tmp_path: Path) -> None:
@@ -102,55 +132,86 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     assert before == after
     assert not captured
 
-    reader = PdfReader(io.BytesIO(response.content))
+    reader, text = _pdf_text(response.content)
     first_page = reader.pages[0]
     assert float(first_page.mediabox.width) == pytest.approx(595.28, abs=0.1)
     assert float(first_page.mediabox.height) == pytest.approx(841.89, abs=0.1)
-    text = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert "NVDA를 한국어로 분석해 줘" in text
     assert "수정된 범위: 하방 위험을 포함해 줘" in text
+    expected = [
+        "핵심 요약",
+        "기업과 사업 모델",
+        "산업 및 경쟁 구도",
+        "실적 및 재무 상태",
+        "밸류에이션",
+        "가격 및 기술적 분석",
+        "촉매와 위험",
+        "모니터링 지표",
+        "Sources",
+    ]
+    assert [text.index(label) for label in expected] == sorted(text.index(label) for label in expected)
     assert "한국어 종합 분석 요약입니다" in text
     assert "[1]" in text
     assert "[e1]" not in text
+    assert "자료: NVDA <script>alert(1)</script>" in text
+    assert "원문: javascript:alert(1)" in text
     font_names = _font_names(reader)
     assert any("NanumGothic" in name for name in font_names)
     assert any("Bold" in name for name in font_names)
 
 
-def test_pdf_preferences_and_missing_glyph_replacement() -> None:
-    content = ReportContent(
-        question="미국 주식 분석",
-        model="openai.gpt-5",
-        analysis_type="comprehensive",
-        created_at=datetime(2026, 1, 2, tzinfo=UTC),
-        approved_scope=["승인된 범위"],
-        revisions=["수정 사항"],
-        answer="한국어 결과",
-        sources=[{"n": 1, "label": "자료", "source": "example.com"}],
-    )
-    reader = PdfReader(io.BytesIO(build_report_pdf(content, include_cover=False, include_approved_scope=False)))
-    text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    assert "리서치 보고서" not in text
-    assert "승인된 범위" not in text
-    assert "한국어 결과" in text
+def test_format_a_body_is_one_page_and_uses_fixed_order_with_matching_citations() -> None:
+    reader, text = _pdf_text(build_report_pdf(_content("report"), include_cover=False, include_approved_scope=False))
+    assert len(reader.pages) == 1
+    expected = ["핵심 지표", "투자 논지", "상승 요인", "핵심 위험", "Sources"]
+    assert [text.index(label) for label in expected] == sorted(text.index(label) for label in expected)
+    assert "한국어 투자 의견입니다. <script>alert(1)</script> [1]" in text
+    assert "[1] 자료: NVDA <script>alert(1)</script>" in text
+    assert "javascript:alert(1)" in text
 
-    replacement_reader = PdfReader(
-        io.BytesIO(
-            build_report_pdf(
-                ReportContent(
-                    question="이모지 😀도 포함",
-                    model=content.model,
-                    analysis_type=content.analysis_type,
-                    created_at=content.created_at,
-                    approved_scope=[],
-                    revisions=[],
-                    answer="한국어 결과 😀",
-                    sources=[],
-                )
-            )
-        )
+
+def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> None:
+    content = _content("report")
+    report = copy.deepcopy(content.report)
+    report["metadata"]["company"] = None
+    report["metadata"]["ticker"] = None
+    report["sections"] = {
+        "key_metrics": [{"label": UNAVAILABLE_TEXT, "value": UNAVAILABLE_TEXT, "unavailable": True}],
+        "investment_thesis": [{"text": UNAVAILABLE_TEXT, "unavailable": True}],
+        "upside_factors": [{"text": UNAVAILABLE_TEXT, "unavailable": True}],
+        "key_risks": [{"text": UNAVAILABLE_TEXT, "unavailable": True}],
+    }
+    unavailable_content = ReportContent(
+        question=content.question,
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=content.approved_scope,
+        revisions=content.revisions,
+        report=report,
+        sources=[],
     )
-    replacement_text = "\n".join(page.extract_text() or "" for page in replacement_reader.pages)
-    assert "이모지 □도 포함" in replacement_text
-    assert "한국어 결과 □" in replacement_text
+    reader, text = _pdf_text(
+        build_report_pdf(unavailable_content, include_cover=False, include_approved_scope=False)
+    )
+    assert len(reader.pages) == 1
+    assert "승인된 범위" not in text
+    assert text.count(UNAVAILABLE_TEXT) >= 7
+
+    emoji_report = copy.deepcopy(content.report)
+    emoji_report["metadata"]["company"] = "이모지 😀 기업"
+    emoji_report["sections"]["investment_thesis"][0]["text"] = "한국어 결과 😀 [1]"
+    replacement_content = ReportContent(
+        question="이모지 😀도 포함",
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=[],
+        revisions=[],
+        report=emoji_report,
+        sources=content.sources,
+    )
+    _, replacement_text = _pdf_text(build_report_pdf(replacement_content))
+    assert "이모지 □ 기업" in replacement_text
+    assert "한국어 결과 □ [1]" in replacement_text
     assert "😀" not in replacement_text

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import io
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
@@ -18,13 +17,35 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import (
+    KeepInFrame,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+)
+
+from .report_contract import UNAVAILABLE_TEXT, validate_structured_report
 
 ASSETS = Path(__file__).resolve().parent / "assets" / "fonts"
 REGULAR_FONT = "TradingAgents-NanumGothic"
 BOLD_FONT = "TradingAgents-NanumGothic-Bold"
 MISSING_GLYPH_REPLACEMENT = "□"
-_CITATION = re.compile(r"\[\s*(e[1-9]\d*(?:\s*[,;]\s*e[1-9]\d*)*)\s*\]")
+
+SECTION_TITLES = {
+    "key_metrics": "핵심 지표",
+    "investment_thesis": "투자 논지",
+    "upside_factors": "상승 요인",
+    "key_risks": "핵심 위험",
+    "executive_summary": "핵심 요약",
+    "company_business_model": "기업과 사업 모델",
+    "industry_competition": "산업 및 경쟁 구도",
+    "results_financial_condition": "실적 및 재무 상태",
+    "valuation": "밸류에이션",
+    "price_technical_analysis": "가격 및 기술적 분석",
+    "catalysts_and_risks": "촉매와 위험",
+    "monitoring_indicators": "모니터링 지표",
+}
 
 
 @dataclass(frozen=True)
@@ -35,7 +56,7 @@ class ReportContent:
     created_at: datetime
     approved_scope: list[str]
     revisions: list[str]
-    answer: str
+    report: dict[str, Any]
     sources: list[dict[str, Any]]
 
 
@@ -52,28 +73,7 @@ def _register_fonts() -> None:
 
 
 def _deliverable_title(analysis_type: str) -> str:
-    return "리서치 보고서" if analysis_type == "report" else "종합 분석"
-
-
-def normalize_citations(answer: str, sources: list[dict[str, Any]]) -> str:
-    numbers = {
-        source["id"]: source["n"]
-        for source in sources
-        if isinstance(source.get("id"), str)
-        and isinstance(source.get("n"), int)
-        and not isinstance(source.get("n"), bool)
-        and source["n"] > 0
-    }
-
-    def replace(match: re.Match[str]) -> str:
-        cited: list[int] = []
-        for evidence_id in re.split(r"[,;]", match.group(1)):
-            number = numbers.get(evidence_id.strip())
-            if number is not None and number not in cited:
-                cited.append(number)
-        return f"[{', '.join(str(number) for number in cited)}]" if cited else match.group(0)
-
-    return _CITATION.sub(replace, answer)
+    return "증권사 리서치 보고서" if analysis_type == "report" else "기업 종합 분석"
 
 
 def _replace_missing_glyphs(text: str) -> str:
@@ -92,55 +92,108 @@ def _paragraph(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(escape(safe_text).replace("\n", "<br/>"), style)
 
 
+def _display(value: Any) -> str:
+    return value.strip() if isinstance(value, str) and value.strip() else UNAVAILABLE_TEXT
+
+
+def _source_text(source: dict[str, Any]) -> str:
+    number = source.get("n")
+    citation = f"[{number}]" if isinstance(number, int) and not isinstance(number, bool) and number > 0 else "[출처 번호 확인할 수 없습니다.]"
+    fields = (
+        ("자료", source.get("label")),
+        ("도구", source.get("tool")),
+        ("원문", source.get("source")),
+        ("기준일", source.get("asOf")),
+    )
+    details = " · ".join(f"{label}: {_display(value)}" for label, value in fields)
+    return f"{citation} {details}"
+
+
 def build_report_pdf(
     content: ReportContent,
     *,
     include_cover: bool = True,
     include_approved_scope: bool = True,
 ) -> bytes:
-    """Build an A4 report entirely in memory."""
+    """Build an A4 structured report entirely in memory."""
     _register_fonts()
+    report = validate_structured_report(
+        content.report,
+        sources=content.sources,
+        analysis_type=content.analysis_type,
+        verified_model=content.model,
+    )
 
     styles = getSampleStyleSheet()
     body = ParagraphStyle(
         "KoreanBody",
         parent=styles["BodyText"],
         fontName=REGULAR_FONT,
-        fontSize=10,
-        leading=17,
-        textColor=colors.HexColor("#252525"),
-        spaceAfter=4 * mm,
+        fontSize=9,
+        leading=14,
+        textColor=colors.HexColor("#342C25"),
+        spaceAfter=2.2 * mm,
         wordWrap="CJK",
+    )
+    compact = ParagraphStyle(
+        "KoreanCompact",
+        parent=body,
+        fontSize=8,
+        leading=11,
+        spaceAfter=1.2 * mm,
     )
     heading = ParagraphStyle(
         "KoreanHeading",
         parent=body,
         fontName=BOLD_FONT,
-        fontSize=17,
-        leading=23,
-        textColor=colors.HexColor("#11273D"),
-        spaceBefore=6 * mm,
-        spaceAfter=4 * mm,
+        fontSize=14,
+        leading=19,
+        textColor=colors.HexColor("#2C251F"),
+        spaceBefore=3.5 * mm,
+        spaceAfter=2.3 * mm,
+        borderColor=colors.HexColor("#D8CAB7"),
+        borderWidth=0,
+        borderPadding=0,
     )
     title = ParagraphStyle(
         "KoreanTitle",
         parent=heading,
-        fontSize=29,
-        leading=38,
+        fontSize=27,
+        leading=34,
         alignment=TA_CENTER,
-        spaceAfter=12 * mm,
+        spaceAfter=9 * mm,
     )
-    meta = ParagraphStyle("KoreanMeta", parent=body, alignment=TA_CENTER, textColor=colors.HexColor("#5A6470"))
+    report_title = ParagraphStyle(
+        "KoreanReportTitle",
+        parent=heading,
+        fontSize=23,
+        leading=29,
+        spaceBefore=0,
+        spaceAfter=3 * mm,
+    )
+    meta = ParagraphStyle(
+        "KoreanMeta",
+        parent=compact,
+        textColor=colors.HexColor("#786653"),
+    )
+    cover_meta = ParagraphStyle("KoreanCoverMeta", parent=meta, alignment=TA_CENTER)
+    source_style = ParagraphStyle(
+        "KoreanSource",
+        parent=compact,
+        fontSize=7.2,
+        leading=10,
+        textColor=colors.HexColor("#66594C"),
+    )
 
     deliverable_title = _deliverable_title(content.analysis_type)
     output = io.BytesIO()
     document = SimpleDocTemplate(
         output,
         pagesize=A4,
-        rightMargin=20 * mm,
-        leftMargin=20 * mm,
-        topMargin=20 * mm,
-        bottomMargin=20 * mm,
+        rightMargin=15 * mm,
+        leftMargin=15 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
         title=f"TradingAgents {deliverable_title}",
         author="TradingAgents Web",
     )
@@ -148,47 +201,65 @@ def build_report_pdf(
     if include_cover:
         story.extend(
             [
-                Spacer(1, 32 * mm),
+                Spacer(1, 34 * mm),
                 _paragraph(deliverable_title, title),
                 _paragraph(content.question, heading),
                 Spacer(1, 8 * mm),
-                _paragraph(f"사용 모델  {content.model}", meta),
-                _paragraph(f"분석 유형  {deliverable_title}", meta),
-                _paragraph(f"작성일  {content.created_at.astimezone().strftime('%Y-%m-%d')}", meta),
+                _paragraph(f"사용 모델  {_display(content.model)}", cover_meta),
+                _paragraph(f"분석 유형  {deliverable_title}", cover_meta),
+                _paragraph(f"작성일  {content.created_at.astimezone().strftime('%Y-%m-%d')}", cover_meta),
                 PageBreak(),
             ]
         )
 
-    story.extend([_paragraph("질문", heading), _paragraph(content.question, body)])
-    if not include_cover:
-        story.extend(
-            [
-                _paragraph(f"사용 모델  {content.model}", body),
-                _paragraph(f"분석 유형  {deliverable_title}", body),
-                _paragraph(f"작성일  {content.created_at.astimezone().strftime('%Y-%m-%d')}", body),
-            ]
-        )
     if include_approved_scope:
-        story.append(_paragraph("승인된 조사 범위", heading))
-        for index, step in enumerate(content.approved_scope, 1):
-            story.append(_paragraph(f"{index}. {step}", body))
+        story.extend([_paragraph("승인된 조사 범위", report_title), _paragraph(content.question, body)])
+        if content.approved_scope:
+            for index, step in enumerate(content.approved_scope, 1):
+                story.append(_paragraph(f"{index}. {_display(step)}", body))
+        else:
+            story.append(_paragraph(UNAVAILABLE_TEXT, body))
         if content.revisions:
             story.append(_paragraph("반영한 범위 수정", heading))
             for index, revision in enumerate(content.revisions, 1):
-                story.append(_paragraph(f"{index}. {revision}", body))
+                story.append(_paragraph(f"{index}. {_display(revision)}", body))
+        story.append(PageBreak())
 
-    story.append(_paragraph(deliverable_title, heading))
-    answer = normalize_citations(content.answer, content.sources)
-    for paragraph in answer.split("\n\n"):
-        if paragraph.strip():
-            story.append(_paragraph(paragraph.strip(), body))
+    metadata = report["metadata"]
+    company = _display(metadata.get("company"))
+    ticker = _display(metadata.get("ticker"))
+    report_story: list[Any] = [
+        _paragraph(deliverable_title, meta),
+        _paragraph(f"{company} · {ticker}", report_title),
+        _paragraph(f"기업  {company}", meta),
+        _paragraph(f"티커  {ticker}", meta),
+        _paragraph(f"기준일  {_display(metadata.get('report_date'))}", meta),
+        _paragraph(f"검증 모델  {_display(metadata.get('verified_model'))}", meta),
+    ]
+    section_body = compact if report["format"] == "A" else body
 
-    story.append(_paragraph("인용 자료", heading))
-    for source in content.sources:
-        number = source.get("n", "")
-        details = [source.get(name) for name in ("label", "tool", "source", "asOf")]
-        citation = " · ".join(str(value) for value in details if value)
-        story.append(_paragraph(f"[{number}] {citation}", body))
+    for section_name, items in report["sections"].items():
+        report_story.append(_paragraph(SECTION_TITLES[section_name], heading))
+        if section_name == "key_metrics":
+            for item in items:
+                report_story.append(
+                    _paragraph(f"{_display(item.get('label'))}: {_display(item.get('value'))}", section_body)
+                )
+        else:
+            for item in items:
+                report_story.append(_paragraph(_display(item.get("text")), section_body))
+
+    report_story.append(_paragraph("Sources", heading))
+    if content.sources:
+        for source in content.sources:
+            report_story.append(_paragraph(_source_text(source), source_style))
+    else:
+        report_story.append(_paragraph(UNAVAILABLE_TEXT, source_style))
+
+    if report["format"] == "A":
+        story.append(KeepInFrame(180 * mm, 265 * mm, report_story, mode="shrink"))
+    else:
+        story.extend(report_story)
 
     document.build(story)
     return output.getvalue()

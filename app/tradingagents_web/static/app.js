@@ -3,10 +3,11 @@
 "use strict";
 
 const state = {
-  researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [],
+  researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [], report: null,
   toolLabels: new Map(), turnActive: false
 };
 const CANCEL_TIMEOUT_MS = 10000;
+const UNAVAILABLE_TEXT = "확인할 수 없습니다.";
 const byId = (id) => document.getElementById(id);
 
 const AGENT_LABELS = {
@@ -45,6 +46,25 @@ const NOTICE_LABELS = {
   cap_time: "분석 시간 제한에 도달해 현재 자료로 마무리합니다."
 };
 
+const REPORT_SECTIONS = {
+  A: [
+    ["key_metrics", "핵심 지표"],
+    ["investment_thesis", "투자 논지"],
+    ["upside_factors", "상승 요인"],
+    ["key_risks", "핵심 위험"]
+  ],
+  C: [
+    ["executive_summary", "핵심 요약"],
+    ["company_business_model", "기업과 사업 모델"],
+    ["industry_competition", "산업 및 경쟁 구도"],
+    ["results_financial_condition", "실적 및 재무 상태"],
+    ["valuation", "밸류에이션"],
+    ["price_technical_analysis", "가격 및 기술적 분석"],
+    ["catalysts_and_risks", "촉매와 위험"],
+    ["monitoring_indicators", "모니터링 지표"]
+  ]
+};
+
 const elements = {
   researchView: byId("research-view"), workspace: byId("workspace"), researchForm: byId("research-form"),
   question: byId("question"), model: byId("model-select"), title: byId("research-title"),
@@ -52,6 +72,10 @@ const elements = {
   planList: byId("plan-list"), revisionForm: byId("revision-form"), revision: byId("revision"),
   approve: byId("approve-plan"), progressPanel: byId("progress-panel"), progressList: byId("progress-list"),
   reportPanel: byId("report-panel"), reportTitle: byId("report-title"), reportBody: byId("report-body"),
+  reportMetadata: byId("report-metadata"), reportEdition: byId("report-edition"),
+  reportCompany: byId("report-company"), reportTicker: byId("report-ticker"),
+  reportDate: byId("report-date"), reportModel: byId("report-model"),
+  reportSections: byId("report-sections"), reportSources: byId("report-sources"),
   sourceList: byId("source-list"),
   followupForm: byId("followup-form"), followup: byId("followup"), error: byId("error-box"),
   cancel: byId("cancel-turn"), pdf: byId("pdf-button"), settings: byId("settings-dialog"),
@@ -66,6 +90,25 @@ function setText(element, value) {
 
 function show(element, visible = true) {
   element.classList.toggle("hidden", !visible);
+}
+
+function displayValue(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : UNAVAILABLE_TEXT;
+}
+
+function resetReportTemplate() {
+  state.report = null;
+  state.sources = [];
+  elements.reportBody.classList.remove("template-a", "template-c");
+  elements.reportMetadata.removeAttribute("data-section");
+  setText(elements.reportEdition, "");
+  setText(elements.reportCompany, "");
+  setText(elements.reportTicker, "");
+  setText(elements.reportDate, "");
+  setText(elements.reportModel, "");
+  elements.reportSections.replaceChildren();
+  elements.sourceList.replaceChildren();
+  elements.pdf.disabled = true;
 }
 
 async function api(path, options = {}) {
@@ -133,10 +176,7 @@ function beginWorkspace(question, analysisType) {
   clearError();
   elements.planList.replaceChildren();
   elements.progressList.replaceChildren();
-  elements.reportBody.replaceChildren();
-  elements.sourceList.replaceChildren();
-  elements.pdf.disabled = true;
-  state.sources = [];
+  resetReportTemplate();
   state.toolLabels.clear();
   stage("plan");
   window.scrollTo({top: 0, behavior: "smooth"});
@@ -195,7 +235,7 @@ function handleEvent(payload) {
       addProgress(noticeLabel(event), event.level !== "error");
       break;
     case "turn.completed":
-      if (state.phase === "approve") renderReport(event.answer, event.sources || []);
+      if (state.phase === "approve") renderReport(event.report, event.sources || []);
       break;
     case "turn.failed":
       showError(event.error && event.error.message ? event.error.message : "분석을 완료하지 못했습니다.");
@@ -270,34 +310,93 @@ function markLatestProgressDone() {
   if (item) item.classList.add("done");
 }
 
-function numberCitations(answer, sources) {
-  const numbers = new Map();
-  sources.forEach((source) => {
-    if (source && typeof source.id === "string" && Number.isInteger(source.n)) numbers.set(source.id, source.n);
-  });
-  return answer.replace(/\[\s*(e[1-9]\d*(?:\s*[,;]\s*e[1-9]\d*)*)\s*\]/g, (whole, group) => {
-    const cited = [];
-    group.split(/[,;]/).forEach((id) => {
-      const number = numbers.get(id.trim());
-      if (number && !cited.includes(number)) cited.push(number);
+function reportSection(name, title, items) {
+  const section = document.createElement("section");
+  section.className = `report-section report-section-${name.replaceAll("_", "-")}`;
+  section.dataset.section = name;
+  const heading = document.createElement("h3");
+  setText(heading, title);
+  section.append(heading);
+
+  if (name === "key_metrics") {
+    const grid = document.createElement("div");
+    grid.className = "metric-grid";
+    const metrics = Array.isArray(items) && items.length ? items : [{label: null, value: null, unavailable: true}];
+    metrics.forEach((metric) => {
+      const card = document.createElement("article");
+      card.className = "metric-card";
+      card.classList.toggle("unavailable", !metric || metric.unavailable === true);
+      const label = document.createElement("p");
+      const value = document.createElement("strong");
+      setText(label, displayValue(metric && metric.label));
+      setText(value, displayValue(metric && metric.value));
+      card.append(label, value);
+      grid.append(card);
     });
-    return cited.length ? `[${cited.join(", ")}]` : whole;
+    section.append(grid);
+    return section;
+  }
+
+  const list = document.createElement("ul");
+  list.className = "report-items";
+  const blocks = Array.isArray(items) && items.length ? items : [{text: null, unavailable: true}];
+  blocks.forEach((block) => {
+    const item = document.createElement("li");
+    item.classList.toggle("unavailable", !block || block.unavailable === true);
+    setText(item, displayValue(block && block.text));
+    list.append(item);
   });
+  section.append(list);
+  return section;
 }
 
-function renderReport(answer, sources) {
+function sourceText(source) {
+  const number = source && Number.isInteger(source.n) && source.n > 0
+    ? `[${source.n}]`
+    : "[출처 번호 확인할 수 없습니다.]";
+  const fields = [
+    ["자료", source && source.label],
+    ["도구", source && source.tool],
+    ["원문", source && source.source],
+    ["기준일", source && source.asOf]
+  ];
+  return `${number} ${fields.map(([label, value]) => `${label}: ${displayValue(value)}`).join(" · ")}`;
+}
+
+function renderReport(report, sources) {
+  resetReportTemplate();
+  const format = state.analysisType === "report" ? "A" : "C";
+  const metadata = report && report.metadata && typeof report.metadata === "object" ? report.metadata : {};
+  const sections = report && report.sections && typeof report.sections === "object" ? report.sections : {};
   const safeSources = Array.isArray(sources) ? sources : [];
+
+  state.report = report && typeof report === "object" ? report : null;
   state.sources = safeSources;
-  elements.pdf.disabled = false;
-  setText(elements.reportBody, numberCitations(typeof answer === "string" ? answer : "", safeSources));
-  elements.sourceList.replaceChildren();
-  safeSources.forEach((source) => {
-    const item = document.createElement("li");
-    const parts = [source.tool, source.label, source.source, source.asOf].filter((value) => typeof value === "string" && value);
-    setText(item, parts.join(" · "));
-    if (Number.isInteger(source.n)) item.value = source.n;
-    elements.sourceList.append(item);
+  elements.reportBody.classList.add(format === "A" ? "template-a" : "template-c");
+  if (format === "A") elements.reportMetadata.dataset.section = "metadata";
+  setText(elements.reportEdition, format === "A" ? "EQUITY RESEARCH · FORMAT A" : "COMPREHENSIVE COMPANY REPORT · FORMAT C");
+  setText(elements.reportCompany, displayValue(metadata.company));
+  setText(elements.reportTicker, displayValue(metadata.ticker));
+  setText(elements.reportDate, displayValue(metadata.report_date));
+  setText(elements.reportModel, displayValue(metadata.verified_model));
+
+  REPORT_SECTIONS[format].forEach(([name, title]) => {
+    elements.reportSections.append(reportSection(name, title, sections[name]));
   });
+
+  if (safeSources.length) {
+    safeSources.forEach((source) => {
+      const item = document.createElement("li");
+      setText(item, sourceText(source));
+      elements.sourceList.append(item);
+    });
+  } else {
+    const item = document.createElement("li");
+    item.className = "unavailable";
+    setText(item, UNAVAILABLE_TEXT);
+    elements.sourceList.append(item);
+  }
+  elements.pdf.disabled = state.report === null;
 }
 
 function setControlsDisabled(disabled) {
@@ -407,6 +506,7 @@ elements.followupForm.addEventListener("submit", async (event) => {
     elements.followup.value = "";
     elements.progressList.replaceChildren();
     state.toolLabels.clear();
+    resetReportTemplate();
     show(elements.reportPanel, false);
     show(elements.planPanel, true);
   } catch (error) { showError(error.message); }

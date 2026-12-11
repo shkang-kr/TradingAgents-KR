@@ -145,6 +145,21 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf.content)).pages)
         assert "핵심 위험을 다시 설명해 줘" in pdf_text
         assert "위험 요인을 먼저 검토해 줘" not in pdf_text
+        expected_sections = [
+            "핵심 요약",
+            "기업과 사업 모델",
+            "산업 및 경쟁 구도",
+            "실적 및 재무 상태",
+            "밸류에이션",
+            "가격 및 기술적 분석",
+            "촉매와 위험",
+            "모니터링 지표",
+            "Sources",
+        ]
+        positions = [pdf_text.index(section) for section in expected_sections]
+        assert positions == sorted(positions)
+        assert "한국어 종합 분석 요약입니다. <script>alert(1)</script> [1]" in pdf_text
+        assert "[1] 자료: NVDA <script>alert(1)</script>" in pdf_text
 
 
 def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path) -> None:

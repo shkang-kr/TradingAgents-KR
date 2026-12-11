@@ -97,11 +97,24 @@
             <div><p class="eyebrow">RESEARCH REPORT</p><h2 id="report-title" tabindex="-1">종합 분석</h2></div>
             <button class="secondary" id="pdf-button" type="button" disabled>PDF 출력</button>
           </header>
-          <div class="report-body" id="report-body"></div>
-          <section class="sources" aria-labelledby="sources-title">
-            <h3 id="sources-title">Sources</h3>
-            <ol id="source-list"></ol>
-          </section>
+          <div class="report-body" id="report-body">
+            <header class="report-metadata" id="report-metadata">
+              <p class="report-edition" id="report-edition"></p>
+              <div class="report-company-line">
+                <h3 id="report-company"></h3>
+                <span id="report-ticker"></span>
+              </div>
+              <dl>
+                <div><dt>기준일</dt><dd id="report-date"></dd></div>
+                <div><dt>검증 모델</dt><dd id="report-model"></dd></div>
+              </dl>
+            </header>
+            <div id="report-sections"></div>
+            <section class="sources report-section" id="report-sources" data-section="sources" aria-labelledby="sources-title">
+              <h3 id="sources-title">Sources</h3>
+              <ol id="source-list"></ol>
+            </section>
+          </div>
           <form class="followup" id="followup-form">
             <label for="followup">이 보고서에 이어서 질문하기</label>
             <div><input id="followup" maxlength="10000" required placeholder="예: 가장 큰 하방 위험만 다시 설명해 줘"><button class="primary" type="submit">후속 계획 만들기</button></div>

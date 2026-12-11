@@ -26,7 +26,10 @@ def structured_report_fixture(analysis_type: str, model: str) -> dict[str, Any]:
             "format": "A",
             "metadata": metadata,
             "sections": {
-                "key_metrics": [{"label": "검증 지표", "value": "100 [1]", "unavailable": False}],
+                "key_metrics": [
+                    {"label": "검증 지표", "value": "100 [1]", "unavailable": False},
+                    {"label": "확인할 수 없습니다.", "value": "확인할 수 없습니다.", "unavailable": True},
+                ],
                 "investment_thesis": [block("한국어 투자 의견입니다. <script>alert(1)</script> [1]")],
                 "upside_factors": [block("한국어 상승 요인입니다. [1]")],
                 "key_risks": [block("한국어 핵심 위험입니다. [1]")],
@@ -44,7 +47,10 @@ def structured_report_fixture(analysis_type: str, model: str) -> dict[str, Any]:
             "valuation": [block("가치 평가입니다. [1]")],
             "price_technical_analysis": [block("주가 및 기술적 분석입니다. [1]")],
             "catalysts_and_risks": [block("촉매 및 위험입니다. [1]")],
-            "monitoring_indicators": [block("모니터링 지표입니다. [1]")],
+            "monitoring_indicators": [
+                block("모니터링 지표입니다. [1]"),
+                {"text": "확인할 수 없습니다.", "unavailable": True},
+            ],
         },
     }
 

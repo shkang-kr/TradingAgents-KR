@@ -99,7 +99,36 @@ def live_server(tmp_path_factory):
 
 
 @pytest.mark.parametrize("viewport", [{"width": 1440, "height": 1000}, {"width": 390, "height": 844}])
-def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewport) -> None:
+@pytest.mark.parametrize(
+    ("analysis_type", "title", "completion_text", "section_order"),
+    [
+        (
+            "report",
+            "리서치 보고서",
+            "한국어 투자 의견입니다.",
+            ["metadata", "key_metrics", "investment_thesis", "upside_factors", "key_risks", "sources"],
+        ),
+        (
+            "comprehensive",
+            "종합 분석",
+            "한국어 종합 분석 요약입니다.",
+            [
+                "executive_summary",
+                "company_business_model",
+                "industry_competition",
+                "results_financial_condition",
+                "valuation",
+                "price_technical_analysis",
+                "catalysts_and_risks",
+                "monitoring_indicators",
+                "sources",
+            ],
+        ),
+    ],
+)
+def test_editorial_plan_report_follow_up_and_safe_rendering(
+    live_server, viewport, analysis_type, title, completion_text, section_order
+) -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport=viewport)
@@ -107,7 +136,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.locator("#model-select").select_option("openai.gpt-5-mini")
         assert page.locator("#model-select option").count() == 2
         assert page.locator("#model-select option").all_text_contents() == ["openai.gpt-5", "openai.gpt-5-mini"]
-        page.locator("input[name='analysis-type'][value='report']").check()
+        page.locator(f"input[name='analysis-type'][value='{analysis_type}']").check()
         hostile = '<img src=x onerror=alert(1)> NVDA를 분석해 줘'
         page.locator("#question").fill(hostile)
         page.locator("#research-form button[type=submit]").click()
@@ -120,14 +149,23 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.get_by_text("수정된 범위: 위험 요인을 먼저 검토해 줘", exact=True).wait_for()
 
         page.locator("#approve-plan").click()
-        page.get_by_text("한국어 투자 의견입니다.", exact=False).wait_for()
-        assert page.locator("#report-title").text_content() == "리서치 보고서"
+        page.get_by_text(completion_text, exact=False).wait_for()
+        assert page.locator("#report-title").text_content() == title
+        assert page.locator("#report-body [data-section]").evaluate_all(
+            "nodes => nodes.map(node => node.dataset.section)"
+        ) == section_order
         report = page.locator("#report-body").text_content()
         assert "<img src=x onerror=alert(1)>" in report
+        assert "<script>alert(1)</script>" in report
+        assert "확인할 수 없습니다." in report
         assert "[1]" in report
         assert page.locator("#report-body img").count() == 0
+        assert page.locator("#report-body script").count() == 0
         assert page.locator("a[href^='javascript:']").count() == 0
-        assert "javascript:alert(1)" in page.locator("#source-list").text_content()
+        source_text = page.locator("#source-list").text_content()
+        assert "[1]" in source_text
+        assert "자료: NVDA <script>alert(1)</script>" in source_text
+        assert "원문: javascript:alert(1)" in source_text
         assert page.locator("#pdf-button").is_enabled()
         progress = page.locator("#progress-list").text_content()
         assert "종합 분석 에이전트" in progress
@@ -141,8 +179,14 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.locator("#followup-form button").click()
         page.get_by_text("질문 범위: 핵심 위험만 다시 설명해 줘", exact=True).wait_for()
         assert page.locator("#progress-list li").count() == 0
+        assert page.locator("#report-sections").text_content() == ""
+        assert page.locator("#source-list li").count() == 0
+        assert page.locator("#pdf-button").is_disabled()
         page.locator("#approve-plan").click()
-        page.get_by_text("한국어 투자 의견입니다.", exact=False).wait_for()
+        page.get_by_text(completion_text, exact=False).wait_for()
+        assert page.locator("#report-body [data-section]").evaluate_all(
+            "nodes => nodes.map(node => node.dataset.section)"
+        ) == section_order
         assert page.locator("#progress-list li").count() == 3
 
         storage = page.evaluate("() => ({local: localStorage.length, session: sessionStorage.length})")
