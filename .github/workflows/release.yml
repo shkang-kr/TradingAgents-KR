@@ -1,0 +1,101 @@
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Draft release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-x64
+            os: macos-13
+          - target: darwin-arm64
+            os: macos-14
+          - target: linux-x64
+            os: ubuntu-24.04
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check tag and version
+        shell: bash
+        run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: engine/package-lock.json
+      - name: Install pinned dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.lock -r requirements-dev.lock
+          .venv/bin/python -m playwright install chromium
+          npm --prefix engine ci --ignore-scripts
+          node engine/node_modules/bun/install.js
+      - name: Verify, compile, and test exact archive
+        run: |
+          npm --prefix engine run compile -- --target "${{ matrix.target }}"
+          ./scripts/verify.sh
+          .venv/bin/python scripts/build_release.py --target "${{ matrix.target }}"
+          ARCHIVE="dist/tradingagents-web-$(cat VERSION)-${{ matrix.target }}.zip"
+          .venv/bin/python scripts/verify_release.py "$ARCHIVE"
+          .venv/bin/python scripts/acceptance.py --source . --archive "$ARCHIVE"
+      - name: Sign build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
+        with:
+          subject-path: dist/*.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: Create draft GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check tag and version
+        run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Verify complete asset set and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(cat VERSION)
+          for TARGET in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+            test -f "dist/tradingagents-web-${VERSION}-${TARGET}.zip"
+          done
+          test "$(find dist -maxdepth 1 -name '*.zip' -type f | wc -l | tr -d ' ')" = 4
+          (cd dist && sha256sum tradingagents-web-*.zip | LC_ALL=C sort -k2 > SHA256SUMS)
+          test "$(wc -l < dist/SHA256SUMS | tr -d ' ')" = 4
+      - name: Create draft release only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS --draft --verify-tag --title "TradingAgents Web $GITHUB_REF_NAME" --notes "검증된 네 개 플랫폼별 압축 파일과 SHA-256 체크섬입니다."

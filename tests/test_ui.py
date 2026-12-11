@@ -99,7 +99,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         assert page.locator("#report-body img").count() == 0
         assert page.locator("a[href^='javascript:']").count() == 0
         assert "javascript:alert(1)" in page.locator("#source-list").text_content()
-        assert page.locator("#pdf-button").is_disabled()
+        assert page.locator("#pdf-button").is_enabled()
 
         page.locator("#followup").fill("핵심 위험만 다시 설명해 줘")
         page.locator("#followup-form button").click()

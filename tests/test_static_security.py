@@ -40,12 +40,12 @@ def test_static_client_uses_text_only_rendering_and_no_browser_storage() -> None
         "sessionStorage",
         "eval(",
         "window.open(",
-        "location.assign(",
     )
     for token in forbidden:
         assert token not in javascript
     assert "textContent" in javascript
     assert "createElement" in javascript
+    assert "window.location.assign(`/api/research/${encodeURIComponent(state.researchId)}/pdf`)" in javascript
     assert not re.search(r"\son[a-z]+\s*=", html, re.IGNORECASE)
     assert "<script src=\"/app.js\" defer></script>" in html
     assert "<style" not in html

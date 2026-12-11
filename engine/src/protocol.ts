@@ -9,6 +9,89 @@ const TS = "2026-01-02T15:04:05.000Z";
 const SESSION = "019b7e8a-1234-7abc-8def-123456789abc";
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0 };
 
+function envelopes(turn: string, events: Event[]): EventEnvelope[] {
+  return events.map((event, seq) => ({
+    v: EVENT_SCHEMA_VERSION,
+    seq,
+    ts: TS,
+    session: SESSION,
+    turn,
+    event,
+  }));
+}
+
+export function selfTestTurnEvents(question: string, phase: string): EventEnvelope[] {
+  if (phase === "approve") {
+    return envelopes("t3", [
+      { type: "turn.started", question: message("app.runPlan"), mode: "auto" },
+      {
+        type: "agent.started",
+        agent: "main",
+        label: "종합 분석",
+        tier: "deep",
+        model: "deterministic-self-test",
+      },
+      {
+        type: "tool.called",
+        call: "call-1",
+        name: "price_history",
+        args: { symbol: "NVDA" },
+        label: "NVDA 가격 이력",
+        kind: "data",
+      },
+      {
+        type: "tool.completed",
+        call: "call-1",
+        summary: "검증용 시장 자료",
+        chars: 10,
+        source: "self-test",
+        evidence: "e1",
+        asOf: "2026-01-02",
+      },
+      {
+        type: "turn.completed",
+        answer: "검증용 종합 분석 결과입니다. [e1]",
+        sources: [
+          {
+            n: 1,
+            id: "e1",
+            tool: "price_history",
+            label: "NVDA",
+            subject: "NVDA",
+            source: "self-test",
+            asOf: "2026-01-02",
+          },
+        ],
+        usage: ZERO_USAGE,
+        durationMs: 2,
+      },
+    ]);
+  }
+  const revised = phase === "revise";
+  return envelopes(revised ? "t2" : "t1", [
+    { type: "turn.started", question, mode: "plan" },
+    {
+      type: "plan.updated",
+      steps: revised
+        ? [
+            { text: "핵심 위험 요인 검토", status: "pending" },
+            { text: "시장과 기업 자료 수집", status: "pending" },
+            { text: "투자 논점 종합", status: "pending" },
+          ]
+        : [
+            { text: `질문 범위: ${question}`, status: "pending" },
+            { text: "미국 시장 자료와 기업 공시 종합", status: "pending" },
+          ],
+    },
+    {
+      type: "turn.completed",
+      answer: revised ? "위험 요인을 우선하도록 계획을 수정했습니다." : "초기 분석 계획입니다.",
+      usage: ZERO_USAGE,
+      durationMs: 1,
+    },
+  ]);
+}
+
 export function selfTestEvents(): EventEnvelope[] {
   let seq = 0;
   const envelope = (turn: string, event: Event, run?: string): EventEnvelope => ({

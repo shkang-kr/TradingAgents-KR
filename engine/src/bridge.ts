@@ -18,11 +18,15 @@ import {
   writeCredentials,
 } from "../vendor/tradingagents/src/config/credentials.js";
 import { TauricApplications } from "../vendor/tradingagents/src/data/tauric/applications.js";
-import { selfTestEvents } from "./protocol.js";
+import { selfTestEvents, selfTestTurnEvents } from "./protocol.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Command = { command: string; requestId?: string; [key: string]: unknown };
 const MASK = "••••••••";
+
+function deterministicSelfTest(): boolean {
+  return process.env.TRADINGAGENTS_WEB_ENGINE_SELF_TEST === "1";
+}
 
 function appHome(): string {
   const configured = process.env.TRADINGAGENTS_WEB_HOME;
@@ -89,6 +93,10 @@ async function credentialStatus(): Promise<Json> {
 
 async function verifyTauric(command: Command): Promise<Json> {
   const secret = candidate(command.candidate);
+  if (deterministicSelfTest()) {
+    await writeCredentials(credentialsPath(), { tauric: secret });
+    return { verified: true, status: await credentialStatus() } as Json;
+  }
   const baseUrl = tauricBase(command.baseURL);
   const client = new TauricApplications({
     apiKey: secret,
@@ -104,6 +112,13 @@ async function verifyModel(command: Command): Promise<Json> {
   const secret = candidate(command.candidate);
   const baseURL = modelEndpoint(command.baseURL);
   const model = text(command.model, "model");
+  if (deterministicSelfTest()) {
+    await writeCredentials(credentialsPath(), {
+      model: secret,
+      modelEndpoint: endpointOf(baseURL.toString()),
+    });
+    return { verified: true, status: await credentialStatus() } as Json;
+  }
   const response = await fetch(`${baseURL.toString().replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
@@ -135,6 +150,18 @@ async function runTurn(command: Command): Promise<void> {
   const stored = await readCredentials(credentialsPath(), problems);
   if (problems.length || !stored.model || stored.modelEndpoint !== endpointOf(baseURL)) {
     throw new Error("verified model credentials are required");
+  }
+  if (deterministicSelfTest()) {
+    for (const event of selfTestTurnEvents(question, String(command.phase ?? "plan"))) {
+      safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [stored.model, stored.tauric ?? ""]);
+    }
+    safeWrite({
+      ok: true,
+      requestId: command.requestId ?? null,
+      session: "019b7e8a-1234-7abc-8def-123456789abc",
+      done: true,
+    });
+    return;
   }
   const model: ModelRoute = {
     provider: "openai-compatible",

@@ -1,0 +1,56 @@
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-x64
+            os: macos-13
+          - target: darwin-arm64
+            os: macos-14
+          - target: linux-x64
+            os: ubuntu-24.04
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: engine/package-lock.json
+      - name: Install pinned dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.lock -r requirements-dev.lock
+          .venv/bin/python -m playwright install chromium
+          npm --prefix engine ci --ignore-scripts
+          node engine/node_modules/bun/install.js
+      - name: Compile exact target
+        run: npm --prefix engine run compile -- --target "${{ matrix.target }}"
+      - name: Verify source
+        run: ./scripts/verify.sh
+      - name: Build and verify exact archive
+        run: |
+          .venv/bin/python scripts/build_release.py --target "${{ matrix.target }}"
+          ARCHIVE="dist/tradingagents-web-$(cat VERSION)-${{ matrix.target }}.zip"
+          .venv/bin/python scripts/verify_release.py "$ARCHIVE"
+          .venv/bin/python scripts/acceptance.py --source . --archive "$ARCHIVE"
