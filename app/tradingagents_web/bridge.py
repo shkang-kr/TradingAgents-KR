@@ -7,9 +7,10 @@ import asyncio
 import json
 import os
 import subprocess
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 
 class BridgeError(RuntimeError):
@@ -148,7 +149,7 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
     process.terminate()
     try:
         await asyncio.wait_for(process.wait(), timeout=3)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         process.kill()
         await process.wait()
 
@@ -174,10 +175,10 @@ def validate_event_envelope(value: Any) -> dict[str, Any]:
     if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
         raise BridgeError("이벤트 순서가 올바르지 않습니다")
     timestamp = value.get("ts")
+    if not isinstance(timestamp, str):
+        raise BridgeError("이벤트 시간이 올바르지 않습니다")
     try:
-        if not isinstance(timestamp, str):
-            raise ValueError
-        datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        datetime.fromisoformat(timestamp)
     except ValueError as error:
         raise BridgeError("이벤트 시간이 올바르지 않습니다") from error
     for name in ("session",):

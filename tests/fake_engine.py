@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from tradingagents_web.bridge import BridgeError
@@ -130,7 +130,7 @@ class FixtureEngine:
         envelope = {
             "v": 1,
             "seq": self.seq,
-            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "session": session,
             "turn": turn,
             "event": event,

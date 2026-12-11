@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hmac
+import io
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .bridge import BridgeError, EngineBridge
 from .paths import state_home
+from .pdf import ReportContent, build_report_pdf
 from .research import (
     ResearchBusy,
     ResearchEngine,
@@ -23,7 +25,7 @@ from .research import (
     ResearchNotFound,
     ResearchStateError,
 )
-from .settings import ModelCandidate, SettingsStore, TauricCandidate
+from .settings import ModelCandidate, PdfPreferences, SettingsStore, TauricCandidate
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -128,6 +130,10 @@ def create_app(
         response.headers["X-Frame-Options"] = "DENY"
         return response
 
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
     @app.get("/")
     async def landing() -> FileResponse:
         response = FileResponse(STATIC / "index.html", media_type="text/html")
@@ -149,6 +155,11 @@ def create_app(
     @app.get("/api/settings")
     async def get_settings(response: Response) -> dict[str, object]:
         _set_session(response, session_token)
+        return store.public()
+
+    @app.post("/api/settings/pdf")
+    async def save_pdf_preferences(payload: PdfPreferences) -> dict[str, object]:
+        store.save_pdf_preferences(payload)
         return store.public()
 
     @app.post("/api/settings/tauric")
@@ -203,6 +214,37 @@ def create_app(
             manager.stream(research, after, once=once),
             media_type="text/event-stream",
             headers={"X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/research/{research_id}/pdf")
+    async def research_pdf(request: Request, research_id: str) -> StreamingResponse:
+        research = _owned_research(request, manager, research_id, session_token)
+        if research.state != "ready_for_followup" or research.answer is None:
+            raise HTTPException(status_code=409, detail="보고서가 완성된 뒤 PDF를 만들 수 있습니다")
+        preferences = store.pdf_preferences()
+        model = research.model.get("model")
+        content = ReportContent(
+            question=research.question,
+            model=model if isinstance(model, str) else "알 수 없음",
+            created_at=research.created_at,
+            approved_scope=research.approved_plan,
+            revisions=research.revisions,
+            answer=research.answer,
+            sources=research.sources,
+        )
+        try:
+            payload = build_report_pdf(
+                content,
+                include_cover=preferences.include_cover,
+                include_approved_scope=preferences.include_approved_scope,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        filename = f"tradingagents-report-{research.created_at:%Y%m%d}-{research.id[:8]}.pdf"
+        return StreamingResponse(
+            io.BytesIO(payload),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     @app.post("/api/research/{research_id}/revise", status_code=202)

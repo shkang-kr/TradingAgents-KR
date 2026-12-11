@@ -33,11 +33,17 @@ class ModelCandidate(TauricCandidate):
     @classmethod
     def bedrock_only(cls, value: HttpUrl) -> HttpUrl:
         host = value.host or ""
-        if value.scheme != "https" or not (
-            host.startswith("bedrock-runtime.") or host.startswith("bedrock-mantle.")
+        if value.scheme != "https" or not host.startswith(
+            ("bedrock-runtime.", "bedrock-mantle.")
         ) or not host.endswith(".amazonaws.com"):
             raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다")
         return value
+
+
+class PdfPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    include_cover: bool = True
+    include_approved_scope: bool = True
 
 
 class SettingsStore:
@@ -60,7 +66,23 @@ class SettingsStore:
                 "endpoint": settings.get("model_endpoint"),
                 "model": settings.get("model"),
             },
+            "pdf": self.pdf_preferences().model_dump(),
         }
+
+    def pdf_preferences(self) -> PdfPreferences:
+        settings = read_private_json(self.settings_path) or {}
+        return PdfPreferences(
+            include_cover=settings.get("pdf_include_cover", True),
+            include_approved_scope=settings.get("pdf_include_approved_scope", True),
+        )
+
+    def save_pdf_preferences(self, preferences: PdfPreferences) -> None:
+        settings = read_private_json(self.settings_path) or {}
+        settings.update(
+            pdf_include_cover=preferences.include_cover,
+            pdf_include_approved_scope=preferences.include_approved_scope,
+        )
+        write_private_json(self.settings_path, settings)
 
     def research_model(self, selected_model: str) -> dict[str, Any] | None:
         settings = read_private_json(self.settings_path) or {}
@@ -71,4 +93,6 @@ class SettingsStore:
         return {"baseURL": endpoint, "model": selected_model}
 
     def save_model_metadata(self, *, endpoint: str, model: str) -> None:
-        write_private_json(self.settings_path, {"model_endpoint": endpoint, "model": model})
+        settings = read_private_json(self.settings_path) or {}
+        settings.update(model_endpoint=endpoint, model=model)
+        write_private_json(self.settings_path, settings)

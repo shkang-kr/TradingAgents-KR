@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.ttf binary
+*.png binary
+*.pdf binary
+*.zip binary
+start.sh text eol=lf
+start.command text eol=lf

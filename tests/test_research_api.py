@@ -5,9 +5,8 @@ import json
 import time
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from fake_engine import FixtureEngine
+from fastapi.testclient import TestClient
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError, validate_event_envelope
 from tradingagents_web.private_file import write_private_json

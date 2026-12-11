@@ -32,7 +32,7 @@ def test_model_key_is_saved_only_after_authenticated_success(tmp_path: Path) -> 
     class Handler(BaseHTTPRequestHandler):
         succeed = False
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             expected = f"Bearer {sentinel}"
             self.send_response(200 if self.succeed and self.headers.get("Authorization") == expected else 401)
             self.send_header("Content-Type", "application/json")

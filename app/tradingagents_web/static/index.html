@@ -91,7 +91,7 @@
         <article class="report hidden" id="report-panel" aria-labelledby="report-title">
           <header class="report-heading">
             <div><p class="eyebrow">RESEARCH REPORT</p><h2 id="report-title" tabindex="-1">종합 분석</h2></div>
-            <button class="secondary" id="pdf-button" type="button" disabled title="PDF 출력은 다음 기능에서 제공됩니다">PDF 출력</button>
+            <button class="secondary" id="pdf-button" type="button" disabled>PDF 출력</button>
           </header>
           <div class="report-body" id="report-body"></div>
           <section class="sources" aria-labelledby="sources-title">
@@ -136,6 +136,12 @@
             <label for="settings-model">확인할 모델</label>
             <select id="settings-model"><option value="openai.gpt-5">GPT-5</option><option value="openai.gpt-5-mini">GPT-5 Mini</option></select>
             <button class="primary" type="submit">키 저장 및 연결 확인</button>
+          </form>
+          <form class="connection-card" id="pdf-form">
+            <div class="card-title"><div><h3>PDF 보고서</h3><p>다운로드할 보고서의 구성을 선택합니다.</p></div></div>
+            <label><input id="pdf-cover" type="checkbox" checked> 표지 포함</label>
+            <label><input id="pdf-scope" type="checkbox" checked> 승인된 조사 범위와 수정 내용 포함</label>
+            <button class="primary" type="submit">PDF 설정 저장</button>
           </form>
         </div>
         <p class="settings-message" id="settings-message" role="status" aria-live="polite"></p>

@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-
 from tradingagents_web.app import ORIGIN, create_app
 from tradingagents_web.bridge import BridgeError
 

@@ -6,8 +6,11 @@ import stat
 from pathlib import Path
 
 import pytest
-
-from tradingagents_web.private_file import UnsafeFileError, read_private_json, write_private_json
+from tradingagents_web.private_file import (
+    UnsafeFileError,
+    read_private_json,
+    write_private_json,
+)
 from tradingagents_web.settings import SettingsStore
 
 

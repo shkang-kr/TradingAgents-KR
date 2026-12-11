@@ -4,7 +4,20 @@ Copyright 2026 TradingAgents Web contributors
 This product includes modified source derived from TradingAgents v1.0.2.
 Copyright 2026 Tauric Research. Licensed under the Apache License 2.0.
 
-Modified derived files include the embedded engine composition and model-provider
-sources under engine/vendor/tradingagents. The embedded source incorporates the
-OpenAI Responses API support represented by upstream commit
-f151375bc429f185b7a0015346174935c895df95.
+Modified derived files are under engine/vendor/tradingagents. The embedded
+source incorporates OpenAI Responses API support represented by upstream
+commit f151375bc429f185b7a0015346174935c895df95, including changes to:
+
+- engine/vendor/tradingagents/src/config/credentials.ts
+- engine/vendor/tradingagents/src/engine/factory.ts
+- engine/vendor/tradingagents/src/models/openai-compatible.ts
+- engine/vendor/tradingagents/src/models/providers.ts
+
+The web bridge and composition around that source are original files under
+engine/src and engine/scripts. A readable Apache-2.0 license copy for the
+vendored project is in THIRD_PARTY_LICENSES/TradingAgents-LICENSE.
+
+This product bundles Nanum Gothic Regular and Bold from Google Fonts.
+Copyright NAVER Corporation. Licensed under the SIL Open Font License 1.1.
+The unmodified license, source provenance, and file checksums are in
+THIRD_PARTY_LICENSES and app/tradingagents_web/assets/fonts.

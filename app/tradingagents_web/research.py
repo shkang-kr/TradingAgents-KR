@@ -7,8 +7,10 @@ import asyncio
 import json
 import secrets
 from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
+from datetime import UTC, datetime
+from typing import Any, Protocol
 
 from .bridge import BridgeError
 
@@ -40,7 +42,14 @@ class StreamItem:
 class Research:
     id: str
     owner: str
+    question: str
     model: dict[str, Any]
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    plan: list[str] = field(default_factory=list)
+    approved_plan: list[str] = field(default_factory=list)
+    revisions: list[str] = field(default_factory=list)
+    answer: str | None = None
+    sources: list[dict[str, Any]] = field(default_factory=list)
     state: str = "planning"
     engine_session: str | None = None
     active: bool = False
@@ -74,7 +83,7 @@ class ResearchManager:
         self.researches: dict[str, Research] = {}
 
     async def create(self, *, owner: str, question: str, model: dict[str, Any]) -> Research:
-        research = Research(id=secrets.token_urlsafe(18), owner=owner, model=model)
+        research = Research(id=secrets.token_urlsafe(18), owner=owner, question=question, model=model)
         self.researches[research.id] = research
         await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
         return research
@@ -88,11 +97,13 @@ class ResearchManager:
     async def revise(self, research: Research, revision: str) -> None:
         if research.state != "awaiting_approval":
             raise ResearchStateError("plan is not awaiting revision")
+        research.revisions.append(revision)
         await self._start(research, question=revision, phase="revise", next_state="awaiting_approval")
 
     async def approve(self, research: Research) -> None:
         if research.state != "awaiting_approval":
             raise ResearchStateError("plan is not awaiting approval")
+        research.approved_plan = list(research.plan)
         await self._start(research, question="승인", phase="approve", next_state="ready_for_followup")
 
     async def follow_up(self, research: Research, question: str) -> None:
@@ -122,7 +133,13 @@ class ResearchManager:
 
         async def on_event(envelope: dict[str, Any]) -> None:
             nonlocal failed
-            event_type = envelope["event"]["type"]
+            event = envelope["event"]
+            event_type = event["type"]
+            if event_type == "plan.updated":
+                research.plan = [step["text"] for step in event["steps"]]
+            elif event_type == "turn.completed" and phase == "approve":
+                research.answer = event["answer"]
+                research.sources = list(event.get("sources", []))
             failed = failed or event_type in {"turn.failed", "turn.cancelled"}
             if event_type in {"turn.failed", "agent.failed", "tool.failed", "compaction.failed"}:
                 original = envelope["event"]

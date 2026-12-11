@@ -4,7 +4,6 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError
 from tradingagents_web.private_file import write_private_json

@@ -13,7 +13,9 @@ const elements = {
   approve: byId("approve-plan"), progressPanel: byId("progress-panel"), progressList: byId("progress-list"),
   reportPanel: byId("report-panel"), reportBody: byId("report-body"), sourceList: byId("source-list"),
   followupForm: byId("followup-form"), followup: byId("followup"), error: byId("error-box"),
-  cancel: byId("cancel-turn"), settings: byId("settings-dialog"), settingsMessage: byId("settings-message"),
+  cancel: byId("cancel-turn"), pdf: byId("pdf-button"), settings: byId("settings-dialog"),
+  settingsMessage: byId("settings-message"), pdfCover: byId("pdf-cover"),
+  pdfScope: byId("pdf-scope"),
   tauricStatus: byId("tauric-status"), bedrockStatus: byId("bedrock-status")
 };
 
@@ -70,6 +72,7 @@ function beginWorkspace(question) {
   elements.progressList.replaceChildren();
   elements.reportBody.replaceChildren();
   elements.sourceList.replaceChildren();
+  elements.pdf.disabled = true;
   state.sources = [];
   stage("plan");
   window.scrollTo({top: 0, behavior: "smooth"});
@@ -214,6 +217,7 @@ function numberCitations(answer, sources) {
 function renderReport(answer, sources) {
   const safeSources = Array.isArray(sources) ? sources : [];
   state.sources = safeSources;
+  elements.pdf.disabled = false;
   setText(elements.reportBody, numberCitations(typeof answer === "string" ? answer : "", safeSources));
   elements.sourceList.replaceChildren();
   safeSources.forEach((source) => {
@@ -237,6 +241,10 @@ async function loadSettings(openWhenMissing = true) {
   const settings = await api("/api/settings");
   updateConnection(elements.tauricStatus, settings.tauric && settings.tauric.configured);
   updateConnection(elements.bedrockStatus, settings.model && settings.model.configured);
+  if (settings.pdf) {
+    elements.pdfCover.checked = settings.pdf.include_cover !== false;
+    elements.pdfScope.checked = settings.pdf.include_approved_scope !== false;
+  }
   if (settings.model && typeof settings.model.model === "string") addModelOption(settings.model.model);
   if (openWhenMissing && (!settings.model || !settings.model.configured)) openSettings();
   return settings;
@@ -314,6 +322,11 @@ elements.followupForm.addEventListener("submit", async (event) => {
   } catch (error) { showError(error.message); }
 });
 
+elements.pdf.addEventListener("click", () => {
+  if (!state.researchId) return;
+  window.location.assign(`/api/research/${encodeURIComponent(state.researchId)}/pdf`);
+});
+
 elements.cancel.addEventListener("click", async () => {
   if (!state.researchId) return;
   try { await api(`/api/research/${encodeURIComponent(state.researchId)}/cancel`, {method: "POST"}); }
@@ -338,6 +351,20 @@ byId("tauric-form").addEventListener("submit", async (event) => {
     const settings = await api("/api/settings/tauric", {method: "POST", body: JSON.stringify({candidate})});
     updateConnection(elements.tauricStatus, settings.tauric.configured);
     setText(elements.settingsMessage, "Tauric 연결을 확인했습니다.");
+  } catch (error) { setText(elements.settingsMessage, error.message); }
+});
+
+byId("pdf-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/settings/pdf", {
+      method: "POST",
+      body: JSON.stringify({
+        include_cover: elements.pdfCover.checked,
+        include_approved_scope: elements.pdfScope.checked
+      })
+    });
+    setText(elements.settingsMessage, "PDF 출력 설정을 저장했습니다.");
   } catch (error) { setText(elements.settingsMessage, error.message); }
 });
 

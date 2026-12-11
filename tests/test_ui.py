@@ -8,11 +8,10 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-import uvicorn
-from playwright.sync_api import sync_playwright
-
-from fake_engine import FixtureEngine
 import tradingagents_web.app as app_module
+import uvicorn
+from fake_engine import FixtureEngine
+from playwright.sync_api import sync_playwright
 from tradingagents_web.app import create_app
 from tradingagents_web.bridge import BridgeError
 from tradingagents_web.private_file import write_private_json
@@ -59,7 +58,7 @@ def live_server(tmp_path_factory):
             with urllib.request.urlopen(base_url, timeout=0.2) as response:
                 if response.status == 200:
                     break
-        except Exception:
+        except OSError:
             time.sleep(0.05)
     else:
         pytest.fail("UI test server did not start")
