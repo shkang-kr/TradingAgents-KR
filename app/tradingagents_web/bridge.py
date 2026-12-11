@@ -75,6 +75,7 @@ class EngineBridge:
         request_id: str,
         question: str,
         phase: str,
+        analysis_type: str,
         model: dict[str, Any],
         session: str | None,
         on_event: Callable[[dict[str, Any]], Awaitable[None]],
@@ -84,6 +85,7 @@ class EngineBridge:
             "requestId": request_id,
             "question": question,
             "phase": phase,
+            "analysisType": analysis_type,
             "model": model,
             **({"session": session} if session else {}),
         }

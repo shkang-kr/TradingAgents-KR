@@ -28,7 +28,15 @@ class RejectingVerifier:
 @pytest.fixture(scope="module")
 def live_server(tmp_path_factory):
     home: Path = tmp_path_factory.mktemp("ui-state")
-    write_private_json(home / "credentials.json", {"model": "sentinel-model-secret", "tauric": "tauric-secret"})
+    write_private_json(
+        home / "credentials.json",
+        {
+            "model": "sentinel-model-secret",
+            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "modelName": "openai.gpt-5",
+            "tauric": "tauric-secret",
+        },
+    )
     write_private_json(
         home / "settings.json",
         {
@@ -80,6 +88,9 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page = browser.new_page(viewport=viewport)
         page.goto(live_server)
         page.locator("#model-select").select_option("openai.gpt-5")
+        assert page.locator("#model-select option").count() == 1
+        assert page.locator("#model-select option").first.get_attribute("value") == "openai.gpt-5"
+        page.locator("input[name='analysis-type'][value='report']").check()
         hostile = '<img src=x onerror=alert(1)> NVDA를 분석해 줘'
         page.locator("#question").fill(hostile)
         page.locator("#research-form button[type=submit]").click()
@@ -92,7 +103,8 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.get_by_text("수정된 범위: 위험 요인을 먼저 검토해 줘", exact=True).wait_for()
 
         page.locator("#approve-plan").click()
-        page.get_by_text("한국어 종합 분석 결과입니다.", exact=False).wait_for()
+        page.get_by_text("한국어 리서치 보고서 결과입니다.", exact=False).wait_for()
+        assert page.locator("#report-title").text_content() == "리서치 보고서"
         report = page.locator("#report-body").text_content()
         assert "<img src=x onerror=alert(1)>" in report
         assert "[1]" in report
@@ -105,7 +117,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         page.locator("#followup-form button").click()
         page.get_by_text("질문 범위: 핵심 위험만 다시 설명해 줘", exact=True).wait_for()
         page.locator("#approve-plan").click()
-        page.get_by_text("한국어 종합 분석 결과입니다.", exact=False).wait_for()
+        page.get_by_text("한국어 리서치 보고서 결과입니다.", exact=False).wait_for()
 
         storage = page.evaluate("() => ({local: localStorage.length, session: sessionStorage.length})")
         assert storage == {"local": 0, "session": 0}

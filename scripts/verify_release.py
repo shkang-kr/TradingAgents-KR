@@ -41,7 +41,7 @@ FORBIDDEN_PARTS = {
 
 
 def parse_archive(path: Path) -> tuple[str, str]:
-    match = re.fullmatch(r"tradingagents-web-(.+)-(darwin-arm64|darwin-x64|linux-x64|linux-arm64)\.zip", path.name)
+    match = re.fullmatch(r"tradingagents-web-(.+)-(darwin-arm64)\.zip", path.name)
     if not match:
         raise ValueError("release archive name is invalid")
     return match.group(1), match.group(2)

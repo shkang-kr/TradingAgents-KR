@@ -13,6 +13,13 @@ commit f151375bc429f185b7a0015346174935c895df95, including changes to:
 - engine/vendor/tradingagents/src/models/openai-compatible.ts
 - engine/vendor/tradingagents/src/models/providers.ts
 
+Web-specific modifications add Korean output and closed deliverable guidance, and
+bind stored model credentials to the verified model name in:
+
+- engine/vendor/tradingagents/src/agents/prompts.ts
+- engine/vendor/tradingagents/src/config/credentials.ts
+- engine/vendor/tradingagents/src/engine/factory.ts
+
 The web bridge and composition around that source are original files under
 engine/src and engine/scripts. A readable Apache-2.0 license copy for the
 vendored project is in THIRD_PARTY_LICENSES/TradingAgents-LICENSE.
@@ -21,3 +28,8 @@ This product bundles Nanum Gothic Regular and Bold from Google Fonts.
 Copyright NAVER Corporation. Licensed under the SIL Open Font License 1.1.
 The unmodified license, source provenance, and file checksums are in
 THIRD_PARTY_LICENSES and app/tradingagents_web/assets/fonts.
+
+The standalone engine includes Bun 1.4.5 and npm modules identified from the
+compiled bundle graph. Their versions, sources, notices, and license texts are
+in THIRD_PARTY_LICENSES/runtime-packages.json, THIRD_PARTY_LICENSES/npm, and
+THIRD_PARTY_LICENSES/Bun-1.4.5-LICENSE.md.

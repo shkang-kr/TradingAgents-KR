@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,23 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     assert "TradingAgents v1.0.2" in notice
     assert "Nanum Gothic" in notice
     assert "engine/vendor/tradingagents/src/engine/factory.ts" in notice
+    assert "engine/vendor/tradingagents/src/agents/prompts.ts" in notice
+
+    runtime = json.loads((ROOT / "THIRD_PARTY_LICENSES" / "runtime-packages.json").read_text())
+    assert runtime["bun"] == "1.4.5"
+    assert len(runtime["packages"]) == 25
+    assert {package["license"] for package in runtime["packages"]} == {
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "ISC",
+        "MIT",
+    }
+    for package in runtime["packages"]:
+        license_path = ROOT / "THIRD_PARTY_LICENSES" / package["license_file"]
+        assert license_path.is_file() and license_path.stat().st_size > 100
+        assert package["source"].startswith("https://github.com/")
+    bun_license = (ROOT / "THIRD_PARTY_LICENSES" / "Bun-1.4.5-LICENSE.md").read_bytes()
+    assert hashlib.sha256(bun_license).hexdigest() == "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd"
 
     expected = {
         "NanumGothic-Regular.ttf": "76f45ef4a6bcff344c837c95a7dcc26e017e38b5846d5ae0cdcb5b86be2e2d31",
@@ -51,7 +69,11 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "127.0.0.1:8765",
         "GitHub Pages는 이 애플리케이션의 런타임이 아닙니다",
         "macOS Apple Silicon",
-        "linux-arm64",
+        "향후 지원 계획",
+        "리포트 만들기",
+        "종합 분석",
+        "최근 20개",
+        "Bun 1.4.5",
     )
     for phrase in required:
         assert phrase in readme

@@ -24,7 +24,14 @@ class RejectingVerifier:
 
 def configured_client(monkeypatch, tmp_path: Path, engine: FixtureEngine):
     monkeypatch.setenv("TRADINGAGENTS_WEB_HOME", str(tmp_path))
-    write_private_json(tmp_path / "credentials.json", {"model": "sentinel-model-secret"})
+    write_private_json(
+        tmp_path / "credentials.json",
+        {
+            "model": "sentinel-model-secret",
+            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "modelName": "openai.gpt-5",
+        },
+    )
     write_private_json(
         tmp_path / "settings.json",
         {
@@ -55,10 +62,14 @@ def stream_payloads(client: TestClient, research_id: str, **kwargs) -> list[dict
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
 
-def start(client: TestClient, question: str = "NVDA를 분석해 줘") -> str:
+def start(
+    client: TestClient,
+    question: str = "NVDA를 분석해 줘",
+    analysis_type: str = "comprehensive",
+) -> str:
     response = client.post(
         "/api/research",
-        json={"question": question, "model": "openai.gpt-5"},
+        json={"question": question, "model": "openai.gpt-5", "analysis_type": analysis_type},
         headers=HEADERS,
     )
     assert response.status_code == 202
@@ -98,6 +109,7 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         assert response.status_code == 202
         wait_for_state(client, research_id, "awaiting_approval")
         assert [call["phase"] for call in engine.calls] == ["plan", "revise", "approve", "plan"]
+        assert all(call["analysis_type"] == "comprehensive" for call in engine.calls)
         assert engine.calls[0]["session"] is None
         assert all(call["session"] == "fixture-session" for call in engine.calls[1:])
 
@@ -151,6 +163,50 @@ def test_bridge_errors_are_sanitized_and_resource_reads_need_cookie(monkeypatch,
         isolated = TestClient(client.app, base_url=ORIGIN)
         response = isolated.get(f"/api/research/{research_id}")
         assert response.status_code == 403
+
+
+def test_verified_model_and_closed_analysis_type_are_enforced(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        response = client.post(
+            "/api/research",
+            json={
+                "question": "NVDA를 분석해 줘",
+                "model": "openai.gpt-5-mini",
+                "analysis_type": "comprehensive",
+            },
+            headers=HEADERS,
+        )
+        assert response.status_code == 409
+        assert engine.calls == []
+
+        response = client.post(
+            "/api/research",
+            json={"question": "NVDA", "model": "openai.gpt-5", "analysis_type": "summary"},
+            headers=HEADERS,
+        )
+        assert response.status_code == 422
+
+        research_id = start(client, analysis_type="report")
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert engine.calls[0]["analysis_type"] == "report"
+
+
+def test_inactive_research_retention_is_bounded(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        client.app.state.research_manager.max_inactive = 2
+        research_ids = []
+        for question in ("첫 번째", "두 번째", "세 번째"):
+            research_id = start(client, question)
+            wait_for_state(client, research_id, "awaiting_approval")
+            research_ids.append(research_id)
+
+        assert client.get(f"/api/research/{research_ids[0]}").status_code == 404
+        assert client.get(f"/api/research/{research_ids[1]}").status_code == 200
+        assert client.get(f"/api/research/{research_ids[2]}/events", params={"once": "true"}).status_code == 200
 
 
 def test_event_envelope_validation_rejects_malformed_known_events() -> None:

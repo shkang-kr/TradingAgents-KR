@@ -1,14 +1,14 @@
 # TradingAgents Web
 
-미국 증권을 종목 또는 자연어 질문으로 조사하는 로컬 한국어 웹 애플리케이션입니다. 모델을 고른 뒤 질문을 입력하면 TradingAgents가 조사 계획을 먼저 제안합니다. 범위를 수정하고 승인하면 원래 TradingAgents의 에이전트·도구 구조로 분석하며, 결과와 인용 자료를 한국어 PDF로 받을 수 있습니다.
+미국 증권을 종목 또는 자연어 질문으로 조사하는 로컬 한국어 웹 애플리케이션입니다. 모델과 결과 유형(리포트 또는 종합 분석)을 고른 뒤 질문을 입력하면 TradingAgents가 조사 계획을 먼저 제안합니다. 범위를 수정하고 승인하면 원래 TradingAgents의 에이전트·도구 구조로 분석하며, 결과와 인용 자료를 한국어 PDF로 받을 수 있습니다.
 
 > 투자 판단을 대신하는 서비스가 아닙니다. 결과와 출처를 직접 확인하세요.
 
 ## 가장 쉬운 설치: GitHub Release 압축 파일
 
-지원 환경은 **macOS Apple Silicon(`darwin-arm64`)**, **macOS Intel(`darwin-x64`)**, **Linux x64(`linux-x64`)**, **Linux ARM64(`linux-arm64`)**입니다.
+v0.1.0의 공식 지원 환경은 **macOS Apple Silicon(`darwin-arm64`)**입니다. Intel Mac(`darwin-x64`)과 Linux x64/ARM64는 향후 지원 계획이며, 현재 Release 산출물이나 지원 대상으로 제공하지 않습니다.
 
-1. GitHub의 **Releases** 페이지에서 운영체제와 CPU에 맞는 `tradingagents-web-<버전>-<대상>.zip`과 `SHA256SUMS`를 받습니다.
+1. GitHub의 **Releases** 페이지에서 `tradingagents-web-<버전>-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
 2. 아래 [체크섬 확인](#체크섬-확인)을 수행합니다.
 3. 원하는 폴더에 압축을 풉니다. 프로그램은 압축을 푼 그 자리에서 실행됩니다.
 4. 터미널에서 그 폴더로 이동해 실행합니다.
@@ -33,14 +33,7 @@ macOS에서는 [python.org](https://www.python.org/downloads/macos/) 설치 프�
 brew install python@3.13
 ```
 
-Ubuntu/Debian은 배포판이 제공하는 지원 버전과 `venv` 패키지를 설치합니다. 아래 예의 버전은 배포판에 맞게 3.11~3.13 중 하나로 바꾸세요.
-
-```sh
-sudo apt update
-sudo apt install python3.11 python3.11-venv
-```
-
-`start.sh` 자체는 `sudo`를 사용하지 않습니다. 시스템 패키지 설치가 필요한 경우에만 운영체제의 관리자 절차를 따릅니다. Python을 업그레이드한 뒤 기존 `.venv`가 이전 버전을 사용하면 애플리케이션 폴더의 `.venv`만 삭제하고 다시 실행하세요.
+`start.sh` 자체는 `sudo`를 사용하지 않습니다. Python을 업그레이드한 뒤 기존 `.venv`가 이전 버전을 사용하면 애플리케이션 폴더의 `.venv`만 삭제하고 다시 실행하세요.
 
 ## 처음 실행과 API 키
 
@@ -54,13 +47,16 @@ sudo apt install python3.11 python3.11-venv
 
 ## 사용 방법
 
-1. 랜딩 페이지에서 사용할 모델을 선택합니다.
-2. 미국 증권 티커나 질문을 한국어로 입력합니다.
-3. 제안된 조사 범위를 검토합니다. 필요한 내용을 자유롭게 적어 계획을 다시 만들 수 있습니다.
-4. **이 계획으로 분석**을 눌러 승인합니다.
-5. 진행 상황과 한국어 보고서, 번호가 붙은 인용 자료를 확인합니다.
-6. **PDF 출력**을 눌러 A4 보고서를 받습니다. 설정에서 표지와 승인된 조사 범위 포함 여부를 고를 수 있습니다.
-7. 후속 질문도 새 계획을 확인하고 승인한 뒤 실행합니다.
+1. 랜딩 페이지에서 설정에서 확인한 모델을 선택합니다.
+2. 필요한 결과 유형으로 **리포트 만들기** 또는 **종합 분석**을 선택합니다.
+3. 미국 증권 티커나 질문을 한국어로 입력합니다.
+4. 제안된 조사 범위를 검토합니다. 필요한 내용을 자유롭게 적어 계획을 다시 만들 수 있습니다.
+5. **이 계획으로 분석**을 눌러 승인합니다.
+6. 진행 상황과 한국어 결과, 번호가 붙은 인용 자료를 확인합니다.
+7. **PDF 출력**을 눌러 A4 결과물을 받습니다. 설정에서 표지와 승인된 조사 범위 포함 여부를 고를 수 있습니다.
+8. 후속 질문도 새 계획을 확인하고 승인한 뒤 실행합니다.
+
+완료된 리서치는 현재 실행 프로세스에서 최근 20개까지 유지됩니다. 이 범위 안에서 후속 질문과 PDF 출력을 사용할 수 있으며, 오래된 항목은 메모리에서 자동으로 제거됩니다.
 
 PDF는 메모리에서 만들어져 브라우저로 전송됩니다. 애플리케이션 폴더나 상태 폴더에 보고서 파일을 저장하지 않습니다.
 
@@ -72,10 +68,7 @@ PDF는 메모리에서 만들어져 브라우저로 전송됩니다. 애플리�
 - **프로그램 제거**: 압축을 푼 애플리케이션 폴더를 삭제합니다.
 - **키와 설정까지 제거**: 프로그램을 중지한 뒤 상태 폴더도 삭제합니다.
 
-상태 위치:
-
-- macOS: `~/Library/Application Support/TradingAgents Web`
-- Linux: `${XDG_DATA_HOME:-~/.local/share}/tradingagents-web`
+상태 위치: `~/Library/Application Support/TradingAgents Web`
 
 ## 보안과 개인정보 보호
 
@@ -91,16 +84,8 @@ PDF는 메모리에서 만들어져 브라우저로 전송됩니다. 애플리�
 
 Release 파일과 같은 위치에서 실행합니다.
 
-macOS:
-
 ```sh
 shasum -a 256 -c SHA256SUMS
-```
-
-Linux:
-
-```sh
-sha256sum -c SHA256SUMS
 ```
 
 다운로드한 zip의 결과가 `OK`가 아니면 실행하지 말고 다시 받으세요.
@@ -113,7 +98,7 @@ sha256sum -c SHA256SUMS
 
 ### 포트 8765를 사용할 수 없습니다
 
-이미 실행 중인 TradingAgents Web 터미널을 찾아 `Ctrl+C`로 종료합니다. 포트 변경은 지원하지 않습니다. macOS/Linux에서 다음 명령으로 확인할 수 있습니다.
+이미 실행 중인 TradingAgents Web 터미널을 찾아 `Ctrl+C`로 종료합니다. 포트 변경은 지원하지 않습니다. macOS에서 다음 명령으로 확인할 수 있습니다.
 
 ```sh
 lsof -nP -iTCP:8765 -sTCP:LISTEN
@@ -129,7 +114,7 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 ### 분석 엔진이 없다고 표시됩니다
 
-운영체제와 CPU에 맞지 않는 Release를 받은 경우입니다. 맞는 대상의 zip을 다시 받으세요. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
+macOS Apple Silicon용 Release가 맞는지 확인하세요. v0.1.0은 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
 
 ## 소스에서 개발 및 재빌드
 
@@ -163,4 +148,4 @@ Release 아카이브를 현재 플랫폼용으로 재빌드하려면 엔진 컴�
 
 ## 라이선스
 
-이 저장소는 [Apache License 2.0](LICENSE)으로 배포됩니다. TradingAgents v1.0.2 파생 소스와 변경 내역은 [NOTICE](NOTICE)에, Nanum Gothic 글꼴의 SIL Open Font License 1.1과 제3자 고지는 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)에 있습니다.
+이 저장소는 [Apache License 2.0](LICENSE)으로 배포됩니다. TradingAgents v1.0.2 파생 소스와 변경 내역은 [NOTICE](NOTICE)에 있습니다. Nanum Gothic, Bun 1.4.5 런타임, 독립 실행 엔진에 실제로 번들된 npm 패키지의 버전·출처·라이선스 원문은 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)에 포함됩니다.

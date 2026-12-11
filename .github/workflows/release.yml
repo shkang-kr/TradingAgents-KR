@@ -16,14 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: darwin-x64
-            os: macos-13
           - target: darwin-arm64
             os: macos-14
-          - target: linux-x64
-            os: ubuntu-24.04
-          - target: linux-arm64
-            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -89,13 +83,11 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(cat VERSION)
-          for TARGET in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
-            test -f "dist/tradingagents-web-${VERSION}-${TARGET}.zip"
-          done
-          test "$(find dist -maxdepth 1 -name '*.zip' -type f | wc -l | tr -d ' ')" = 4
+          test -f "dist/tradingagents-web-${VERSION}-darwin-arm64.zip"
+          test "$(find dist -maxdepth 1 -name '*.zip' -type f | wc -l | tr -d ' ')" = 1
           (cd dist && sha256sum tradingagents-web-*.zip | LC_ALL=C sort -k2 > SHA256SUMS)
-          test "$(wc -l < dist/SHA256SUMS | tr -d ' ')" = 4
+          test "$(wc -l < dist/SHA256SUMS | tr -d ' ')" = 1
       - name: Create draft release only
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS --draft --verify-tag --title "TradingAgents Web $GITHUB_REF_NAME" --notes "검증된 네 개 플랫폼별 압축 파일과 SHA-256 체크섬입니다."
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS --draft --verify-tag --title "TradingAgents Web $GITHUB_REF_NAME" --notes "검증된 macOS Apple Silicon 압축 파일과 SHA-256 체크섬입니다. Intel Mac과 Linux 지원은 향후 계획입니다."

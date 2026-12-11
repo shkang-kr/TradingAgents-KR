@@ -26,11 +26,11 @@ export const CREDENTIAL_NAMES: readonly CredentialName[] = [
 const credentialFields = Object.fromEntries(CREDENTIAL_NAMES.map((name) => [name, credentialKey]));
 type FileCredentials = { [N in CredentialName]?: string };
 
-/** The stored keys, and the server the compatible server's key was stored for. */
+/** The stored keys, and the server and model the compatible server's key was verified for. */
 export async function readCredentials(
   path: string,
   problems: string[],
-): Promise<FileCredentials & { modelEndpoint?: string }> {
+): Promise<FileCredentials & { modelEndpoint?: string; modelName?: string }> {
   let text: string | undefined;
   try {
     text = await readPrivate(path);
@@ -54,7 +54,11 @@ export async function readCredentials(
     (field) => message("config.unusableKey", { path, field }),
     problems,
   ) as FileCredentials;
-  return typeof json.modelEndpoint === "string" ? { ...keys, modelEndpoint: json.modelEndpoint } : keys;
+  return {
+    ...keys,
+    ...(typeof json.modelEndpoint === "string" ? { modelEndpoint: json.modelEndpoint } : {}),
+    ...(typeof json.modelName === "string" ? { modelName: json.modelName } : {}),
+  };
 }
 
 /** Write `entries` into the credentials file at `path`, keeping its others. Refuses to overwrite a file it cannot read. */

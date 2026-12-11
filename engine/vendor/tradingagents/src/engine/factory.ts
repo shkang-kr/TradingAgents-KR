@@ -7,7 +7,7 @@
 
 import { BUILT_IN, builtinCatalog, type Catalog, matchTools, withSkills } from "../agents/catalog.js";
 import type { AgentSpec } from "../agents/index.js";
-import { mainPrompt } from "../agents/prompts.js";
+import { mainPrompt, type OutputIntent } from "../agents/prompts.js";
 
 import {
   APP_NAME,
@@ -68,6 +68,8 @@ type EngineSettings = {
   catalog?: Catalog;
   /** Whether a person is there to answer the main agent's questions (the terminal UI). */
   asks?: boolean;
+  /** The web user's closed choice for the shape and depth of the deliverable. */
+  outputIntent?: OutputIntent;
 };
 
 /**
@@ -196,6 +198,7 @@ export function createEngine(settings: EngineSettings): Engine {
         Boolean(keyFix) &&
         missing.length > 0 &&
         missing.every((capability) => keyFix?.capabilities.has(capability)),
+      outputIntent: settings.outputIntent ?? "comprehensive",
     }),
     tools: tools.map((tool) => tool.name),
     // The question's limits are applied by the engine for each question.

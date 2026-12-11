@@ -29,6 +29,7 @@ BOLD_FONT = "TradingAgents-NanumGothic-Bold"
 class ReportContent:
     question: str
     model: str
+    analysis_type: str
     created_at: datetime
     approved_scope: list[str]
     revisions: list[str]
@@ -48,10 +49,15 @@ def _register_fonts() -> None:
     )
 
 
+def _deliverable_title(analysis_type: str) -> str:
+    return "리서치 보고서" if analysis_type == "report" else "종합 분석"
+
+
 def _report_text(content: ReportContent, *, include_cover: bool, include_approved_scope: bool) -> str:
-    parts = [content.question, content.model, content.answer]
+    title = _deliverable_title(content.analysis_type)
+    parts = [content.question, content.model, title, content.answer]
     if include_cover:
-        parts.extend(["리서치 보고서", "질문", "사용 모델", "작성일"])
+        parts.extend(["질문", "사용 모델", "분석 유형", "작성일"])
     if include_approved_scope:
         parts.extend(["승인된 조사 범위", "반영한 범위 수정", *content.approved_scope, *content.revisions])
     parts.append("인용 자료")
@@ -119,6 +125,7 @@ def build_report_pdf(
     )
     meta = ParagraphStyle("KoreanMeta", parent=body, alignment=TA_CENTER, textColor=colors.HexColor("#5A6470"))
 
+    deliverable_title = _deliverable_title(content.analysis_type)
     output = io.BytesIO()
     document = SimpleDocTemplate(
         output,
@@ -127,7 +134,7 @@ def build_report_pdf(
         leftMargin=20 * mm,
         topMargin=20 * mm,
         bottomMargin=20 * mm,
-        title="TradingAgents 리서치 보고서",
+        title=f"TradingAgents {deliverable_title}",
         author="TradingAgents Web",
     )
     story: list[Any] = []
@@ -135,10 +142,11 @@ def build_report_pdf(
         story.extend(
             [
                 Spacer(1, 32 * mm),
-                _paragraph("리서치 보고서", title),
+                _paragraph(deliverable_title, title),
                 _paragraph(content.question, heading),
                 Spacer(1, 8 * mm),
                 _paragraph(f"사용 모델  {content.model}", meta),
+                _paragraph(f"분석 유형  {deliverable_title}", meta),
                 _paragraph(f"작성일  {content.created_at.astimezone().strftime('%Y-%m-%d')}", meta),
                 PageBreak(),
             ]
@@ -149,6 +157,7 @@ def build_report_pdf(
         story.extend(
             [
                 _paragraph(f"사용 모델  {content.model}", body),
+                _paragraph(f"분석 유형  {deliverable_title}", body),
                 _paragraph(f"작성일  {content.created_at.astimezone().strftime('%Y-%m-%d')}", body),
             ]
         )
@@ -161,7 +170,7 @@ def build_report_pdf(
             for index, revision in enumerate(content.revisions, 1):
                 story.append(_paragraph(f"{index}. {revision}", body))
 
-    story.append(_paragraph("종합 분석", heading))
+    story.append(_paragraph(deliverable_title, heading))
     for paragraph in content.answer.split("\n\n"):
         if paragraph.strip():
             story.append(_paragraph(paragraph.strip(), body))

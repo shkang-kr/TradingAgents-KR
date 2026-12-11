@@ -20,14 +20,18 @@ function envelopes(turn: string, events: Event[]): EventEnvelope[] {
   }));
 }
 
-export function selfTestTurnEvents(question: string, phase: string): EventEnvelope[] {
+export function selfTestTurnEvents(
+  question: string,
+  phase: string,
+  outputIntent: "report" | "comprehensive" = "comprehensive",
+): EventEnvelope[] {
   if (phase === "approve") {
     return envelopes("t3", [
       { type: "turn.started", question: message("app.runPlan"), mode: "auto" },
       {
         type: "agent.started",
         agent: "main",
-        label: "종합 분석",
+        label: outputIntent === "report" ? "리서치 보고서" : "종합 분석",
         tier: "deep",
         model: "deterministic-self-test",
       },
@@ -50,7 +54,10 @@ export function selfTestTurnEvents(question: string, phase: string): EventEnvelo
       },
       {
         type: "turn.completed",
-        answer: "검증용 종합 분석 결과입니다. [e1]",
+        answer:
+          outputIntent === "report"
+            ? "검증용 리서치 보고서 결과입니다. [e1]"
+            : "검증용 종합 분석 결과입니다. [e1]",
         sources: [
           {
             n: 1,
@@ -77,10 +84,18 @@ export function selfTestTurnEvents(question: string, phase: string): EventEnvelo
             { text: "핵심 위험 요인 검토", status: "pending" },
             { text: "시장과 기업 자료 수집", status: "pending" },
             { text: "투자 논점 종합", status: "pending" },
+            {
+              text: outputIntent === "report" ? "리서치 보고서 구성" : "종합 분석 구성",
+              status: "pending",
+            },
           ]
         : [
             { text: `질문 범위: ${question}`, status: "pending" },
             { text: "미국 시장 자료와 기업 공시 종합", status: "pending" },
+            {
+              text: outputIntent === "report" ? "리서치 보고서 구성" : "종합 분석 구성",
+              status: "pending",
+            },
           ],
     },
     {

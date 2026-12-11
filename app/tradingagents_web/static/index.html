@@ -33,13 +33,17 @@
             <h2>무엇을 분석할까요?</h2>
           </div>
           <label class="model-field">사용 모델
-            <select id="model-select" name="model" required aria-describedby="model-help">
-              <option value="openai.gpt-5">GPT-5</option>
-              <option value="openai.gpt-5-mini">GPT-5 Mini</option>
+            <select id="model-select" name="model" required disabled aria-describedby="model-help">
+              <option value="">설정에서 모델을 확인해 주세요</option>
             </select>
           </label>
         </div>
         <p class="visually-hidden" id="model-help">분석을 시작하기 전에 사용할 모델을 선택하세요.</p>
+        <fieldset class="analysis-choice">
+          <legend>어떤 결과가 필요하세요?</legend>
+          <label><input type="radio" name="analysis-type" value="report" required><span><strong>리포트 만들기</strong><small>핵심 결론과 근거를 항목별로 정리합니다.</small></span></label>
+          <label><input type="radio" name="analysis-type" value="comprehensive" checked required><span><strong>종합 분석</strong><small>여러 관점과 위험 요인을 깊이 있게 검토합니다.</small></span></label>
+        </fieldset>
         <label class="visually-hidden" for="question">종목 또는 질문</label>
         <textarea id="question" name="question" maxlength="10000" required placeholder="예: NVDA의 밸류에이션과 주요 위험을 종합 분석해 줘"></textarea>
         <div class="question-actions">

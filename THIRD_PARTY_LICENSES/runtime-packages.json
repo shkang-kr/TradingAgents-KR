@@ -1,0 +1,180 @@
+{
+  "bun": "1.4.5",
+  "packages": [
+    {
+      "name": "@ai-sdk/anthropic",
+      "version": "4.0.110",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__anthropic-4.0.110-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/deepseek",
+      "version": "3.0.91",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__deepseek-3.0.91-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/gateway",
+      "version": "4.0.156",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__gateway-4.0.156-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/google",
+      "version": "4.0.128",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__google-4.0.128-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/openai",
+      "version": "4.0.125",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__openai-4.0.125-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/openai-compatible",
+      "version": "3.0.96",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__openai-compatible-3.0.96-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/provider",
+      "version": "4.0.39",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__provider-4.0.39-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@ai-sdk/provider-utils",
+      "version": "5.0.85",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-sdk__provider-utils-5.0.85-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "@openrouter/ai-sdk-provider",
+      "version": "3.1.0",
+      "license": "Apache-2.0",
+      "license_file": "npm/openrouter__ai-sdk-provider-3.1.0-LICENSE.txt",
+      "source": "https://github.com/OpenRouterTeam/ai-sdk-provider"
+    },
+    {
+      "name": "@vercel/oidc",
+      "version": "3.2.0",
+      "license": "Apache-2.0",
+      "license_file": "npm/vercel__oidc-3.2.0-LICENSE.txt",
+      "source": "https://github.com/vercel/vercel"
+    },
+    {
+      "name": "@workflow/serde",
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "license_file": "npm/workflow__serde-4.1.0-LICENSE.txt",
+      "source": "https://github.com/vercel/workflow"
+    },
+    {
+      "name": "ai",
+      "version": "7.0.183",
+      "license": "Apache-2.0",
+      "license_file": "npm/ai-7.0.183-LICENSE.txt",
+      "source": "https://github.com/vercel/ai"
+    },
+    {
+      "name": "ajv",
+      "version": "8.20.0",
+      "license": "MIT",
+      "license_file": "npm/ajv-8.20.0-LICENSE.txt",
+      "source": "https://github.com/ajv-validator/ajv"
+    },
+    {
+      "name": "eventsource-parser",
+      "version": "3.1.1",
+      "license": "MIT",
+      "license_file": "npm/eventsource-parser-3.1.1-LICENSE.txt",
+      "source": "https://github.com/rexxars/eventsource-parser"
+    },
+    {
+      "name": "fast-deep-equal",
+      "version": "3.1.3",
+      "license": "MIT",
+      "license_file": "npm/fast-deep-equal-3.1.3-LICENSE.txt",
+      "source": "https://github.com/epoberezkin/fast-deep-equal"
+    },
+    {
+      "name": "fast-uri",
+      "version": "3.1.9",
+      "license": "BSD-3-Clause",
+      "license_file": "npm/fast-uri-3.1.9-LICENSE.txt",
+      "source": "https://github.com/fastify/fast-uri"
+    },
+    {
+      "name": "json-schema-traverse",
+      "version": "1.0.0",
+      "license": "MIT",
+      "license_file": "npm/json-schema-traverse-1.0.0-LICENSE.txt",
+      "source": "https://github.com/epoberezkin/json-schema-traverse"
+    },
+    {
+      "name": "openapi-fetch",
+      "version": "0.17.0",
+      "license": "MIT",
+      "license_file": "npm/openapi-fetch-0.17.0-LICENSE.txt",
+      "source": "https://github.com/openapi-ts/openapi-typescript"
+    },
+    {
+      "name": "tldts",
+      "version": "7.4.19",
+      "license": "MIT",
+      "license_file": "npm/tldts-7.4.19-LICENSE.txt",
+      "source": "https://github.com/remusao/tldts"
+    },
+    {
+      "name": "tldts-core",
+      "version": "7.4.20",
+      "license": "MIT",
+      "license_file": "npm/tldts-core-7.4.20-LICENSE.txt",
+      "source": "https://github.com/remusao/tldts"
+    },
+    {
+      "name": "tough-cookie",
+      "version": "6.1.0",
+      "license": "BSD-3-Clause",
+      "license_file": "npm/tough-cookie-6.1.0-LICENSE.txt",
+      "source": "https://github.com/salesforce/tough-cookie"
+    },
+    {
+      "name": "uuid",
+      "version": "14.0.3",
+      "license": "MIT",
+      "license_file": "npm/uuid-14.0.3-LICENSE.txt",
+      "source": "https://github.com/uuidjs/uuid"
+    },
+    {
+      "name": "yahoo-finance2",
+      "version": "4.0.6",
+      "license": "MIT",
+      "license_file": "npm/yahoo-finance2-4.0.6-LICENSE.txt",
+      "source": "https://github.com/gadicc/yahoo-finance2"
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.1",
+      "license": "ISC",
+      "license_file": "npm/yaml-2.9.1-LICENSE.txt",
+      "source": "https://github.com/eemeli/yaml"
+    },
+    {
+      "name": "zod",
+      "version": "4.6.7",
+      "license": "MIT",
+      "license_file": "npm/zod-4.6.7-LICENSE.txt",
+      "source": "https://github.com/colinhacks/zod"
+    }
+  ]
+}

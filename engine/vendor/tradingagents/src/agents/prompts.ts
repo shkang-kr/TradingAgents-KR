@@ -11,6 +11,19 @@
 import { type Mode, SIGN_UP_URL } from "../contracts/index.js";
 import { REFERENCE_EXAMPLES } from "../tools/references.js";
 
+export type OutputIntent = "report" | "comprehensive";
+
+/** Korean-only user-facing output for the localized web application. */
+export const KOREAN_OUTPUT =
+  "Write every user-facing research plan, revised plan, progress summary, final answer, and follow-up answer in Korean. Keep source names, tickers, proper nouns, and evidence ids in their original form when translating them would reduce precision.";
+
+/** The closed deliverable choice made before planning starts. */
+export function outputIntentGuidance(intent: OutputIntent): string {
+  return intent === "report"
+    ? "The requested deliverable is a structured research report. Build the plan and final answer around concise sections for the conclusion, supporting evidence, risks, uncertainties, and cited sources."
+    : "The requested deliverable is a comprehensive analysis. Build the plan and final answer for breadth and depth across the relevant business, market, valuation, catalyst, and risk perspectives, while omitting perspectives that do not serve the question.";
+}
+
 /** How results are cited and derived from, for an agent that has the compute and evidence tools. */
 export const REFERENCES = `A recorded result starts with its id, such as [e7]. In your answer, cite the results a claim rests on by their ids in brackets right after it, such as [e7] or [e7, e12]. A figure you derive from results (a change, a ratio, an average, a correlation) is exact when calc or correlation works it out from references such as ${REFERENCE_EXAMPLES.column} or ${REFERENCE_EXAMPLES.value}; evidence shows a result again by its id. An id is given when its result comes back, so a call that reads a result by reference is made in a step after the one that fetches it.`;
 
@@ -30,13 +43,17 @@ export function mainPrompt({
   app,
   missing,
   keyAdds,
+  outputIntent,
 }: {
   app: string;
   missing: readonly string[];
   keyAdds: boolean;
+  outputIntent: OutputIntent;
 }): string {
   return [
     "You are a financial research assistant, working in a terminal with a person who can reply and follow up.",
+    KOREAN_OUTPUT,
+    outputIntentGuidance(outputIntent),
     "Market facts come from your tools, which read live data, so each figure in an answer carries where it came from and as of when, and the reader can check it.",
     ...(missing.length
       ? [

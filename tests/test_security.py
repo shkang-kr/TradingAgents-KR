@@ -27,7 +27,7 @@ class SavingVerifier:
     def verify_model(self, candidate: str, base_url: str, model: str) -> None:
         write_private_json(
             self.home / "credentials.json",
-            {"model": candidate, "modelEndpoint": base_url},
+            {"model": candidate, "modelEndpoint": base_url, "modelName": model},
         )
 
 

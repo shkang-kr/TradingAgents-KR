@@ -9,9 +9,6 @@ const targetIndex = args.indexOf("--target");
 const requested = targetIndex >= 0 ? args[targetIndex + 1] : "current";
 const targets: Record<string, Bun.Build.CompileTarget> = {
   "darwin-arm64": "bun-darwin-arm64",
-  "darwin-x64": "bun-darwin-x64",
-  "linux-x64": "bun-linux-x64",
-  "linux-arm64": "bun-linux-arm64",
 };
 if (!requested) throw new Error("--target requires a value");
 if (requested !== "current" && !targets[requested]) throw new Error(`unsupported target: ${requested}`);

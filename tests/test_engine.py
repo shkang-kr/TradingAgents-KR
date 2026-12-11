@@ -73,7 +73,9 @@ def test_model_key_is_saved_only_after_authenticated_success(tmp_path: Path) -> 
         credentials = tmp_path / "credentials.json"
         assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
         assert stat.S_IMODE(credentials.stat().st_mode) == 0o600
-        assert json.loads(credentials.read_text())["model"] == sentinel
+        stored = json.loads(credentials.read_text())
+        assert stored["model"] == sentinel
+        assert stored["modelName"] == "test-model"
     finally:
         server.shutdown()
         server.server_close()

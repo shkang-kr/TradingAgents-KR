@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 
-const state = {researchId: null, source: null, phase: null, sources: []};
+const state = {researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: []};
 const byId = (id) => document.getElementById(id);
 
 const elements = {
@@ -11,7 +11,8 @@ const elements = {
   kicker: byId("workspace-kicker"), status: byId("status"), planPanel: byId("plan-panel"),
   planList: byId("plan-list"), revisionForm: byId("revision-form"), revision: byId("revision"),
   approve: byId("approve-plan"), progressPanel: byId("progress-panel"), progressList: byId("progress-list"),
-  reportPanel: byId("report-panel"), reportBody: byId("report-body"), sourceList: byId("source-list"),
+  reportPanel: byId("report-panel"), reportTitle: byId("report-title"), reportBody: byId("report-body"),
+  sourceList: byId("source-list"),
   followupForm: byId("followup-form"), followup: byId("followup"), error: byId("error-box"),
   cancel: byId("cancel-turn"), pdf: byId("pdf-button"), settings: byId("settings-dialog"),
   settingsMessage: byId("settings-message"), pdfCover: byId("pdf-cover"),
@@ -59,8 +60,10 @@ function stage(name) {
   });
 }
 
-function beginWorkspace(question) {
+function beginWorkspace(question, analysisType) {
+  state.analysisType = analysisType;
   setText(elements.title, question);
+  setText(elements.reportTitle, analysisType === "report" ? "리서치 보고서" : "종합 분석");
   show(elements.researchView, false);
   show(elements.workspace, true);
   show(elements.planPanel, true);
@@ -245,7 +248,11 @@ async function loadSettings(openWhenMissing = true) {
     elements.pdfCover.checked = settings.pdf.include_cover !== false;
     elements.pdfScope.checked = settings.pdf.include_approved_scope !== false;
   }
-  if (settings.model && typeof settings.model.model === "string") addModelOption(settings.model.model);
+  if (settings.model && settings.model.configured && typeof settings.model.model === "string") {
+    setVerifiedModel(settings.model.model);
+  } else {
+    setVerifiedModel(null);
+  }
   if (openWhenMissing && (!settings.model || !settings.model.configured)) openSettings();
   return settings;
 }
@@ -255,15 +262,19 @@ function updateConnection(element, connected) {
   element.classList.toggle("connected", Boolean(connected));
 }
 
-function addModelOption(model) {
-  const exists = Array.from(elements.model.options).some((option) => option.value === model);
-  if (!exists) {
-    const option = document.createElement("option");
+function setVerifiedModel(model) {
+  elements.model.replaceChildren();
+  const option = document.createElement("option");
+  if (typeof model === "string" && model) {
     option.value = model;
     setText(option, model);
-    elements.model.append(option);
+    elements.model.disabled = false;
+  } else {
+    option.value = "";
+    setText(option, "설정에서 모델을 확인해 주세요");
+    elements.model.disabled = true;
   }
-  elements.model.value = model;
+  elements.model.append(option);
 }
 
 function openSettings() {
@@ -275,18 +286,19 @@ elements.researchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearError();
   const question = elements.question.value.trim();
-  if (!question) return;
+  const analysisType = new FormData(elements.researchForm).get("analysis-type");
+  if (!question || (analysisType !== "report" && analysisType !== "comprehensive")) return;
   try {
     const result = await api("/api/research", {
       method: "POST",
-      body: JSON.stringify({question, model: elements.model.value})
+      body: JSON.stringify({question, model: elements.model.value, analysis_type: analysisType})
     });
     state.researchId = result.research_id;
-    beginWorkspace(question);
+    beginWorkspace(question, analysisType);
     openEventStream(result.research_id);
   } catch (error) {
     showError(error.message);
-    if (error.message.includes("모델 연결")) openSettings();
+    if (error.message.includes("모델")) openSettings();
   }
 });
 
@@ -379,7 +391,7 @@ byId("model-form").addEventListener("submit", async (event) => {
       body: JSON.stringify({candidate, base_url: byId("endpoint").value, model: byId("settings-model").value})
     });
     updateConnection(elements.bedrockStatus, settings.model.configured);
-    addModelOption(settings.model.model);
+    setVerifiedModel(settings.model.model);
     setText(elements.settingsMessage, "Bedrock 모델 연결을 확인했습니다.");
   } catch (error) { setText(elements.settingsMessage, error.message); }
 });

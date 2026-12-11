@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64")
+TARGETS = ("darwin-arm64",)
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)
 ENGINE = Path("engine/dist-bin/tradingagents-web-engine")
 EXECUTABLES = {Path("start.sh"), Path("start.command"), Path("scripts/ensure_engine.sh"), ENGINE}
@@ -101,7 +101,7 @@ def build_archive(target: str, output_dir: Path, source: Path = ROOT) -> Path:
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, payload, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     os.replace(temporary, destination)
-    write_checksums(output_dir)
+    write_checksums(output_dir, source)
     digest = sha256(destination)
     print(f"zip: {destination.resolve()}")
     print(f"target: {target}")
@@ -118,8 +118,12 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_checksums(output_dir: Path) -> Path:
-    archives = sorted(output_dir.glob("tradingagents-web-*.zip"), key=lambda path: path.name)
+def write_checksums(output_dir: Path, source: Path = ROOT) -> Path:
+    archives = [
+        output_dir / archive_name(target, source)
+        for target in TARGETS
+        if (output_dir / archive_name(target, source)).is_file()
+    ]
     checksum = output_dir / "SHA256SUMS"
     text = "".join(f"{sha256(path)}  {path.name}\n" for path in archives)
     temporary = output_dir / ".SHA256SUMS.tmp"

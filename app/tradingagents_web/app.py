@@ -8,7 +8,7 @@ import io
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -45,6 +45,7 @@ class ResearchQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=10_000)
     model: str = Field(min_length=1, max_length=200)
+    analysis_type: Literal["report", "comprehensive"]
 
     @field_validator("question", "model")
     @classmethod
@@ -187,8 +188,13 @@ def create_app(
         owner = _session_owner(request, session_token)
         model = store.research_model(payload.model)
         if model is None:
-            raise HTTPException(status_code=409, detail="먼저 모델 연결을 완료해 주세요")
-        research = await manager.create(owner=owner, question=payload.question, model=model)
+            raise HTTPException(status_code=409, detail="설정에서 확인한 모델만 사용할 수 있습니다")
+        research = await manager.create(
+            owner=owner,
+            question=payload.question,
+            model=model,
+            analysis_type=payload.analysis_type,
+        )
         return {"research_id": research.id, "state": research.state}
 
     @app.get("/api/research/{research_id}")
@@ -226,6 +232,7 @@ def create_app(
         content = ReportContent(
             question=research.question,
             model=model if isinstance(model, str) else "알 수 없음",
+            analysis_type=research.analysis_type,
             created_at=research.created_at,
             approved_scope=research.approved_plan,
             revisions=research.revisions,

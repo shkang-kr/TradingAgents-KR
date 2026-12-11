@@ -16,9 +16,16 @@ class FixtureEngine:
         self.seq = 0
         self.cancelled = False
 
-    async def stream_turn(self, *, request_id, question, phase, model, session, on_event):
+    async def stream_turn(self, *, request_id, question, phase, analysis_type, model, session, on_event):
         self.calls.append(
-            {"request_id": request_id, "question": question, "phase": phase, "model": model, "session": session}
+            {
+                "request_id": request_id,
+                "question": question,
+                "phase": phase,
+                "analysis_type": analysis_type,
+                "model": model,
+                "session": session,
+            }
         )
         current_session = session or "fixture-session"
         if question == "오류 유발":
@@ -67,7 +74,7 @@ class FixtureEngine:
                     {
                         "type": "agent.started",
                         "agent": "main",
-                        "label": "종합 분석",
+                        "label": "리서치 보고서" if analysis_type == "report" else "종합 분석",
                         "tier": "deep",
                         "model": model["model"],
                     },
@@ -107,7 +114,11 @@ class FixtureEngine:
                     turn,
                     {
                         "type": "turn.completed",
-                        "answer": "한국어 종합 분석 결과입니다. <img src=x onerror=alert(1)> [e1]",
+                        "answer": (
+                            "한국어 리서치 보고서 결과입니다. <img src=x onerror=alert(1)> [e1]"
+                            if analysis_type == "report"
+                            else "한국어 종합 분석 결과입니다. <img src=x onerror=alert(1)> [e1]"
+                        ),
                         "sources": [
                             {
                                 "n": 1,

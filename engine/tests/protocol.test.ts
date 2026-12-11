@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, test } from "bun:test";
+import { mainPrompt } from "../vendor/tradingagents/src/agents/prompts.js";
 import { parseEnvelope } from "../vendor/tradingagents/src/contracts/events.js";
 import { selfTestEvents, selfTestTurnEvents } from "../src/protocol.js";
 
@@ -15,6 +16,23 @@ describe("deterministic bridge self-test", () => {
     const completed = events.filter((item) => item.event.type === "turn.completed");
     expect(completed).toHaveLength(4);
     expect(completed.some((item) => "sources" in item.event)).toBe(true);
+  });
+
+  test("carries output intent and Korean language guidance into the engine", () => {
+    const report = selfTestTurnEvents("NVDA", "plan", "report");
+    const approvedReport = selfTestTurnEvents("계획 실행", "approve", "report");
+    expect(JSON.stringify(report)).toContain("리서치 보고서 구성");
+    expect(JSON.stringify(approvedReport)).toContain("검증용 리서치 보고서 결과");
+    const reportPrompt = mainPrompt({app: "tradingagents", missing: [], keyAdds: false, outputIntent: "report"});
+    const comprehensivePrompt = mainPrompt({
+      app: "tradingagents",
+      missing: [],
+      keyAdds: false,
+      outputIntent: "comprehensive",
+    });
+    expect(reportPrompt).toContain("in Korean");
+    expect(reportPrompt).toContain("structured research report");
+    expect(comprehensivePrompt).toContain("comprehensive analysis");
   });
 
   test("emits one deterministic turn for each web phase", () => {

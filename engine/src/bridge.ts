@@ -51,6 +51,11 @@ function candidate(value: unknown): string {
   return key;
 }
 
+function analysisType(value: unknown): "report" | "comprehensive" {
+  if (value === "report" || value === "comprehensive") return value;
+  throw new Error("analysisType is invalid");
+}
+
 function allowTestEndpoint(url: URL): boolean {
   return process.env.TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT === "1" &&
     (url.hostname === "127.0.0.1" || url.hostname === "localhost");
@@ -116,6 +121,7 @@ async function verifyModel(command: Command): Promise<Json> {
     await writeCredentials(credentialsPath(), {
       model: secret,
       modelEndpoint: endpointOf(baseURL.toString()),
+      modelName: model,
     });
     return { verified: true, status: await credentialStatus() } as Json;
   }
@@ -135,6 +141,7 @@ async function verifyModel(command: Command): Promise<Json> {
   await writeCredentials(credentialsPath(), {
     model: secret,
     modelEndpoint: endpointOf(baseURL.toString()),
+    modelName: model,
   });
   return { verified: true, status: await credentialStatus() } as Json;
 }
@@ -146,13 +153,19 @@ async function runTurn(command: Command): Promise<void> {
   const raw = modelInput as Record<string, unknown>;
   const baseURL = modelEndpoint(raw.baseURL).toString();
   const modelName = text(raw.model, "model.model");
+  const outputIntent = analysisType(command.analysisType);
   const problems: string[] = [];
   const stored = await readCredentials(credentialsPath(), problems);
-  if (problems.length || !stored.model || stored.modelEndpoint !== endpointOf(baseURL)) {
+  if (
+    problems.length ||
+    !stored.model ||
+    stored.modelEndpoint !== endpointOf(baseURL) ||
+    stored.modelName !== modelName
+  ) {
     throw new Error("verified model credentials are required");
   }
   if (deterministicSelfTest()) {
-    for (const event of selfTestTurnEvents(question, String(command.phase ?? "plan"))) {
+    for (const event of selfTestTurnEvents(question, String(command.phase ?? "plan"), outputIntent)) {
       safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [stored.model, stored.tauric ?? ""]);
     }
     safeWrite({
@@ -183,6 +196,7 @@ async function runTurn(command: Command): Promise<void> {
       ...(stored.tauric ? { tauricKey: stored.tauric } : {}),
       secrets: [stored.model as string, ...(stored.tauric ? [stored.tauric] : [])],
       asks: false,
+      outputIntent,
       ...init,
     });
   const report = () => undefined;

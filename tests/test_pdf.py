@@ -50,7 +50,14 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     state = tmp_path / "state"
     state.mkdir()
     monkeypatch.setenv("TRADINGAGENTS_WEB_HOME", str(state))
-    write_private_json(state / "credentials.json", {"model": "fixture-secret"})
+    write_private_json(
+        state / "credentials.json",
+        {
+            "model": "fixture-secret",
+            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "modelName": "openai.gpt-5",
+        },
+    )
     write_private_json(
         state / "settings.json",
         {
@@ -65,7 +72,11 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
         client.get("/")
         response = client.post(
             "/api/research",
-            json={"question": "NVDA를 한국어로 분석해 줘", "model": "openai.gpt-5"},
+            json={
+                "question": "NVDA를 한국어로 분석해 줘",
+                "model": "openai.gpt-5",
+                "analysis_type": "comprehensive",
+            },
             headers=HEADERS,
         )
         research_id = response.json()["research_id"]
@@ -109,6 +120,7 @@ def test_pdf_preferences_and_missing_glyph_validation() -> None:
     content = ReportContent(
         question="미국 주식 분석",
         model="openai.gpt-5",
+        analysis_type="comprehensive",
         created_at=datetime(2026, 1, 2, tzinfo=UTC),
         approved_scope=["승인된 범위"],
         revisions=["수정 사항"],
@@ -126,6 +138,7 @@ def test_pdf_preferences_and_missing_glyph_validation() -> None:
             ReportContent(
                 question="이모지 😀",
                 model=content.model,
+                analysis_type=content.analysis_type,
                 created_at=content.created_at,
                 approved_scope=[],
                 revisions=[],

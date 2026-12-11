@@ -24,6 +24,7 @@ class ResearchEngine(Protocol):
         request_id: str,
         question: str,
         phase: str,
+        analysis_type: str,
         model: dict[str, Any],
         session: str | None,
         on_event: EventCallback,
@@ -44,7 +45,9 @@ class Research:
     owner: str
     question: str
     model: dict[str, Any]
+    analysis_type: str
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    last_accessed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     plan: list[str] = field(default_factory=list)
     approved_plan: list[str] = field(default_factory=list)
     revisions: list[str] = field(default_factory=list)
@@ -78,12 +81,28 @@ class ResearchStateError(RuntimeError):
 
 
 class ResearchManager:
-    def __init__(self, engine: ResearchEngine) -> None:
+    def __init__(self, engine: ResearchEngine, *, max_inactive: int = 20) -> None:
+        if max_inactive < 1:
+            raise ValueError("max_inactive must be positive")
         self.engine = engine
+        self.max_inactive = max_inactive
         self.researches: dict[str, Research] = {}
 
-    async def create(self, *, owner: str, question: str, model: dict[str, Any]) -> Research:
-        research = Research(id=secrets.token_urlsafe(18), owner=owner, question=question, model=model)
+    async def create(
+        self,
+        *,
+        owner: str,
+        question: str,
+        model: dict[str, Any],
+        analysis_type: str,
+    ) -> Research:
+        research = Research(
+            id=secrets.token_urlsafe(18),
+            owner=owner,
+            question=question,
+            model=model,
+            analysis_type=analysis_type,
+        )
         self.researches[research.id] = research
         await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
         return research
@@ -92,6 +111,7 @@ class ResearchManager:
         research = self.researches.get(research_id)
         if research is None or not secrets.compare_digest(research.owner, owner):
             raise ResearchNotFound(research_id)
+        research.last_accessed_at = datetime.now(UTC)
         return research
 
     async def revise(self, research: Research, revision: str) -> None:
@@ -121,6 +141,7 @@ class ResearchManager:
         if research.active:
             raise ResearchBusy("a turn is already running")
         research.active = True
+        research.last_accessed_at = datetime.now(UTC)
         research.state = "running"
         await research.publish({"type": "web.state", "state": "running", "phase": phase})
         research.task = asyncio.create_task(
@@ -162,6 +183,7 @@ class ResearchManager:
                 request_id=secrets.token_urlsafe(12),
                 question=question,
                 phase=phase,
+                analysis_type=research.analysis_type,
                 model=research.model,
                 session=research.engine_session,
                 on_event=on_event,
@@ -183,6 +205,16 @@ class ResearchManager:
             await research.publish({"type": "web.state", "state": "error", "phase": phase})
         finally:
             research.active = False
+            research.last_accessed_at = datetime.now(UTC)
+            self._evict_inactive()
+
+    def _evict_inactive(self) -> None:
+        inactive = sorted(
+            (research for research in self.researches.values() if not research.active),
+            key=lambda research: (research.last_accessed_at, research.created_at, research.id),
+        )
+        for research in inactive[: max(0, len(inactive) - self.max_inactive)]:
+            self.researches.pop(research.id, None)
 
     async def stream(self, research: Research, after: int = 0, *, once: bool = False) -> AsyncIterator[str]:
         cursor = max(after, 0)

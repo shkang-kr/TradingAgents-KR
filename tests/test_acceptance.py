@@ -52,14 +52,17 @@ def test_release_archive_is_reproducible_and_has_exact_manifest(tmp_path: Path) 
             assert stat.S_IMODE(info.external_attr >> 16) == expected
 
 
-def test_workflows_pin_actions_cover_targets_and_create_only_draft_release() -> None:
+def test_workflows_pin_actions_cover_supported_target_and_create_only_draft_release() -> None:
     workflows = [
         (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         for name in ("ci.yml", "release.yml")
     ]
     combined = "\n".join(workflows)
+    assert build_release.TARGETS == ("darwin-arm64",)
     for target in build_release.TARGETS:
         assert target in combined
+    for unsupported in ("darwin-x64", "linux-x64", "linux-arm64"):
+        assert unsupported not in combined
     for match in re.findall(r"uses:\s+[^@\s]+@([^\s]+)", combined):
         assert re.fullmatch(r"[0-9a-f]{40}", match)
     release = workflows[1]

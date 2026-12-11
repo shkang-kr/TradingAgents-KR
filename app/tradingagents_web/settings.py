@@ -55,14 +55,20 @@ class SettingsStore:
     def public(self) -> dict[str, Any]:
         settings = read_private_json(self.settings_path) or {}
         credentials = read_private_json(self.credentials_path) or {}
+        model_configured = (
+            isinstance(credentials.get("model"), str)
+            and isinstance(settings.get("model"), str)
+            and credentials.get("modelName") == settings.get("model")
+            and credentials.get("modelEndpoint") == settings.get("model_endpoint")
+        )
         return {
             "tauric": {
                 "configured": isinstance(credentials.get("tauric"), str),
                 "mask": MASK if isinstance(credentials.get("tauric"), str) else None,
             },
             "model": {
-                "configured": isinstance(credentials.get("model"), str),
-                "mask": MASK if isinstance(credentials.get("model"), str) else None,
+                "configured": model_configured,
+                "mask": MASK if model_configured else None,
                 "endpoint": settings.get("model_endpoint"),
                 "model": settings.get("model"),
             },
@@ -88,9 +94,17 @@ class SettingsStore:
         settings = read_private_json(self.settings_path) or {}
         credentials = read_private_json(self.credentials_path) or {}
         endpoint = settings.get("model_endpoint")
-        if not isinstance(credentials.get("model"), str) or not isinstance(endpoint, str):
+        verified_model = settings.get("model")
+        if (
+            not isinstance(credentials.get("model"), str)
+            or not isinstance(endpoint, str)
+            or not isinstance(verified_model, str)
+            or selected_model != verified_model
+            or credentials.get("modelName") != verified_model
+            or credentials.get("modelEndpoint") != endpoint
+        ):
             return None
-        return {"baseURL": endpoint, "model": selected_model}
+        return {"baseURL": endpoint, "model": verified_model}
 
     def save_model_metadata(self, *, endpoint: str, model: str) -> None:
         settings = read_private_json(self.settings_path) or {}

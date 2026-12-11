@@ -105,6 +105,7 @@ def configure_and_drive_ui(pdf_path: Path) -> dict[str, str]:
         page.get_by_label("설정 닫기").click()
 
         page.locator("#model-select").select_option("openai.gpt-5")
+        page.locator("input[name='analysis-type'][value='comprehensive']").check()
         page.locator("#question").fill("NVDA의 밸류에이션과 위험을 종합 분석해 줘")
         page.locator("#research-form button[type=submit]").click()
         page.locator("#plan-list li").first.wait_for()
