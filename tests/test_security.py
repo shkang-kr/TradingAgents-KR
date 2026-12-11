@@ -1,0 +1,116 @@
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
+from tradingagents_web.bridge import BridgeError
+from tradingagents_web.private_file import write_private_json
+
+
+class RejectingVerifier:
+    def verify_tauric(self, candidate: str) -> None:
+        raise BridgeError("rejected")
+
+    def verify_model(self, candidate: str, base_url: str, model: str) -> None:
+        raise BridgeError("rejected")
+
+
+class SavingVerifier:
+    def __init__(self, home: Path) -> None:
+        self.home = home
+
+    def verify_tauric(self, candidate: str) -> None:
+        write_private_json(self.home / "credentials.json", {"tauric": candidate})
+
+    def verify_model(self, candidate: str, base_url: str, model: str) -> None:
+        write_private_json(
+            self.home / "credentials.json",
+            {"model": candidate, "modelEndpoint": base_url},
+        )
+
+
+def client(monkeypatch, tmp_path: Path, verifier=None) -> TestClient:
+    monkeypatch.setenv("TRADINGAGENTS_WEB_HOME", str(tmp_path))
+    return TestClient(create_app(verifier=verifier or RejectingVerifier()), base_url=ORIGIN)
+
+
+def mutation_headers() -> dict[str, str]:
+    return {"Origin": ORIGIN, REQUEST_HEADER: "1"}
+
+
+def test_foreign_host_and_origin_are_rejected(monkeypatch, tmp_path: Path) -> None:
+    with client(monkeypatch, tmp_path) as local:
+        assert local.get("/api/settings", headers={"Host": "evil.example"}).status_code == 403
+        local.get("/api/settings")
+        payload = {"candidate": "sentinel-secret-value"}
+        assert local.post("/api/settings/tauric", json=payload).status_code == 403
+        assert local.post(
+            "/api/settings/tauric",
+            json=payload,
+            headers={"Origin": "https://evil.example", REQUEST_HEADER: "1"},
+        ).status_code == 403
+
+
+def test_mutation_requires_cookie_and_custom_header(monkeypatch, tmp_path: Path) -> None:
+    with client(monkeypatch, tmp_path) as local:
+        payload = {"candidate": "sentinel-secret-value"}
+        assert local.post("/api/settings/tauric", json=payload, headers=mutation_headers()).status_code == 403
+        response = local.get("/api/settings")
+        assert "HttpOnly" in response.headers["set-cookie"]
+        assert "SameSite=strict" in response.headers["set-cookie"]
+        assert local.post(
+            "/api/settings/tauric", json=payload, headers={"Origin": ORIGIN}
+        ).status_code == 403
+
+
+def test_failed_candidate_is_not_saved_or_reflected(monkeypatch, tmp_path: Path, capsys) -> None:
+    sentinel = "sentinel-secret-value"
+    with client(monkeypatch, tmp_path) as local:
+        local.get("/api/settings")
+        response = local.post(
+            "/api/settings/tauric",
+            json={"candidate": sentinel},
+            headers=mutation_headers(),
+        )
+    assert response.status_code == 400
+    assert sentinel not in response.text
+    assert not (tmp_path / "credentials.json").exists()
+    captured = capsys.readouterr()
+    assert sentinel not in captured.out
+    assert sentinel not in captured.err
+
+
+def test_success_exposes_only_fixed_mask(monkeypatch, tmp_path: Path) -> None:
+    sentinel = "sentinel-secret-value"
+    monkeypatch.setenv("TRADINGAGENTS_WEB_HOME", str(tmp_path))
+    with TestClient(create_app(verifier=SavingVerifier(tmp_path)), base_url=ORIGIN) as local:
+        local.get("/api/settings")
+        response = local.post(
+            "/api/settings/model",
+            json={
+                "candidate": sentinel,
+                "base_url": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+                "model": "openai.gpt-5",
+            },
+            headers=mutation_headers(),
+        )
+    assert response.status_code == 200
+    assert sentinel not in response.text
+    assert response.json()["model"]["mask"] == "••••••••"
+    assert response.json()["model"]["configured"] is True
+
+
+def test_validation_errors_do_not_echo_body(monkeypatch, tmp_path: Path) -> None:
+    sentinel = "short-secret-sentinel"
+    with client(monkeypatch, tmp_path) as local:
+        local.get("/api/settings")
+        response = local.post(
+            "/api/settings/model",
+            json={"candidate": sentinel, "base_url": "https://evil.example", "model": "x"},
+            headers=mutation_headers(),
+        )
+    assert response.status_code == 422
+    assert sentinel not in response.text

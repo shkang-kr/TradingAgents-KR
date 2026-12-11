@@ -1,0 +1,11 @@
+.DS_Store
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+engine/node_modules/
+engine/dist/
+engine/dist-bin/
+dist/
+playwright-report/
+test-results/

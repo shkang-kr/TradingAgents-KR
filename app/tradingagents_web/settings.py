@@ -1,0 +1,66 @@
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
+
+from .private_file import read_private_json, write_private_json
+
+MASK = "••••••••"
+
+
+class TauricCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    candidate: SecretStr = Field(min_length=8, max_length=4096)
+
+    @field_validator("candidate")
+    @classmethod
+    def one_line(cls, value: SecretStr) -> SecretStr:
+        if "\n" in value.get_secret_value() or "\r" in value.get_secret_value():
+            raise ValueError("키는 한 줄이어야 합니다")
+        return value
+
+
+class ModelCandidate(TauricCandidate):
+    base_url: HttpUrl
+    model: str = Field(min_length=1, max_length=200)
+
+    @field_validator("base_url")
+    @classmethod
+    def bedrock_only(cls, value: HttpUrl) -> HttpUrl:
+        host = value.host or ""
+        if value.scheme != "https" or not (
+            host.startswith("bedrock-runtime.") or host.startswith("bedrock-mantle.")
+        ) or not host.endswith(".amazonaws.com"):
+            raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다")
+        return value
+
+
+class SettingsStore:
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.settings_path = home / "settings.json"
+        self.credentials_path = home / "credentials.json"
+
+    def public(self) -> dict[str, Any]:
+        settings = read_private_json(self.settings_path) or {}
+        credentials = read_private_json(self.credentials_path) or {}
+        return {
+            "tauric": {
+                "configured": isinstance(credentials.get("tauric"), str),
+                "mask": MASK if isinstance(credentials.get("tauric"), str) else None,
+            },
+            "model": {
+                "configured": isinstance(credentials.get("model"), str),
+                "mask": MASK if isinstance(credentials.get("model"), str) else None,
+                "endpoint": settings.get("model_endpoint"),
+                "model": settings.get("model"),
+            },
+        }
+
+    def save_model_metadata(self, *, endpoint: str, model: str) -> None:
+        write_private_json(self.settings_path, {"model_endpoint": endpoint, "model": model})

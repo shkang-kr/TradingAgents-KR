@@ -1,0 +1,10 @@
+TradingAgents Web
+Copyright 2026 TradingAgents Web contributors
+
+This product includes modified source derived from TradingAgents v1.0.2.
+Copyright 2026 Tauric Research. Licensed under the Apache License 2.0.
+
+Modified derived files include the embedded engine composition and model-provider
+sources under engine/vendor/tradingagents. The embedded source incorporates the
+OpenAI Responses API support represented by upstream commit
+f151375bc429f185b7a0015346174935c895df95.
