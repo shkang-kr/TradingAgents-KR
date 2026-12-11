@@ -26,6 +26,31 @@ def test_self_test_emits_complete_schema_v1_flow() -> None:
     assert result.stderr == ""
 
 
+def test_session_cleanup_commands_remove_private_research_history(tmp_path: Path) -> None:
+    session = "019b7e8a-1234-7abc-8def-123456789abc"
+    sessions = tmp_path / "sessions"
+    sessions.mkdir(mode=0o700)
+    log = sessions / f"{session}.jsonl"
+    log.write_text(
+        json.dumps({"kind": "session", "id": session, "created": "2026-01-02T15:04:05.000Z"}) + "\n",
+        encoding="utf-8",
+    )
+    log.chmod(0o600)
+    environment = os.environ.copy()
+    environment["TRADINGAGENTS_WEB_HOME"] = str(tmp_path)
+    result = subprocess.run(
+        [str(ENGINE)],
+        input=json.dumps({"command": "purge-sessions"}) + "\n",
+        text=True,
+        capture_output=True,
+        env=environment,
+        check=True,
+    )
+    assert json.loads(result.stdout)["ok"] is True
+    assert not log.exists()
+    assert not list(sessions.glob("*.jsonl"))
+
+
 def test_model_key_is_saved_only_after_authenticated_success(tmp_path: Path) -> None:
     sentinel = "sentinel-model-secret"
 

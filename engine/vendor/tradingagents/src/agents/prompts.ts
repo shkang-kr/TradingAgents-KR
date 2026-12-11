@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 for Korean web output guidance.
 /**
  * Every fixed text the model is told, apart from the tools' own descriptions and results: the main
  * agent's instructions, the paragraphs every agent's prompt carries and how a brief hands on results,

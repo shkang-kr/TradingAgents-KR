@@ -96,6 +96,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):  # type: ignore[no-untyped-def]
+        await manager.start()
         yield
         await manager.close()
 

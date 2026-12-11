@@ -2,8 +2,47 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 
-const state = {researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: []};
+const state = {
+  researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [],
+  toolLabels: new Map()
+};
 const byId = (id) => document.getElementById(id);
+
+const AGENT_LABELS = {
+  main: "종합 분석 에이전트",
+  equity: "기업 분석 에이전트",
+  macro: "거시경제 전략 에이전트",
+  quant: "퀀트 분석 에이전트",
+  risk: "위험 분석 에이전트"
+};
+
+const TOOL_LABELS = {
+  article: "기사 원문 확인", beta: "베타 분석", calc: "수치 계산", comps: "비교기업 분석",
+  corporate_actions: "기업행동 조회", correlation: "상관관계 분석", dcf: "DCF 가치평가",
+  estimates: "시장 전망치 조회", evidence: "근거 자료 확인", filing_section: "공시 항목 확인",
+  filings: "공시 조회", find_instrument: "종목 식별", indicators: "지표 계산",
+  macro_series: "거시경제 지표 조회", markets: "시장 현황 조회", news: "뉴스 조회",
+  optimize_portfolio: "포트폴리오 최적화", ownership: "소유구조 조회",
+  portfolio_risk: "포트폴리오 위험 분석", prediction_markets: "예측시장 조회",
+  price_history: "가격 이력 조회", profile: "기업 정보 조회", quote: "시세 조회",
+  recall_memory: "이전 분석 확인", record_decision: "분석 판단 기록", returns_risk: "수익률·위험 분석",
+  run_agent: "전문 분석 요청", save_note: "분석 메모 저장", screen: "종목 선별", shares: "주식 수 계산",
+  statements: "재무제표 조회", tauric_view: "Tauric 리서치 조회", technicals: "기술적 지표 조회",
+  update_plan: "조사 계획 갱신", use_skill: "분석 절차 불러오기"
+};
+
+const NOTICE_LABELS = {
+  answer_cut: "답변 길이 제한으로 일부 내용이 생략되었습니다.",
+  answer_empty: "제한 시간 안에 답변을 완성하지 못했습니다.",
+  capability_unavailable: "필요한 데이터 기능을 사용할 수 없습니다.",
+  context_elided: "이전 분석 자료 일부를 제외하고 계속합니다.",
+  memory_failed: "분석 메모를 저장하지 못했습니다.",
+  model_retry: "모델 응답을 다시 요청하고 있습니다.",
+  cap_steps: "분석 단계 제한에 도달해 현재 자료로 마무리합니다.",
+  cap_subagents: "전문 분석 횟수 제한에 도달해 현재 자료로 마무리합니다.",
+  cap_tokens: "토큰 제한에 도달해 현재 자료로 마무리합니다.",
+  cap_time: "분석 시간 제한에 도달해 현재 자료로 마무리합니다."
+};
 
 const elements = {
   researchView: byId("research-view"), workspace: byId("workspace"), researchForm: byId("research-form"),
@@ -50,6 +89,25 @@ function clearError() {
   show(elements.error, false);
 }
 
+function agentLabel(agent) {
+  return typeof agent === "string" && AGENT_LABELS[agent] ? AGENT_LABELS[agent] : "전문 분석 에이전트";
+}
+
+function toolLabel(event) {
+  const base = typeof event.name === "string" && TOOL_LABELS[event.name] ? TOOL_LABELS[event.name] : "분석 자료 처리";
+  const args = event.args && typeof event.args === "object" ? event.args : {};
+  const subject = [args.symbol, args.ticker, args.instrument].find((value) => typeof value === "string" && value);
+  const symbols = Array.isArray(args.symbols)
+    ? args.symbols.filter((value) => typeof value === "string" && value).join(", ")
+    : "";
+  return subject || symbols ? `${base} · ${subject || symbols}` : base;
+}
+
+function noticeLabel(event) {
+  if (typeof event.code === "string" && NOTICE_LABELS[event.code]) return NOTICE_LABELS[event.code];
+  return event.level === "error" ? "분석 중 오류 알림이 발생했습니다." : "분석 진행 알림이 있습니다.";
+}
+
 function stage(name) {
   const order = ["plan", "run", "report"];
   document.querySelectorAll("[data-stage]").forEach((item) => {
@@ -77,6 +135,7 @@ function beginWorkspace(question, analysisType) {
   elements.sourceList.replaceChildren();
   elements.pdf.disabled = true;
   state.sources = [];
+  state.toolLabels.clear();
   stage("plan");
   window.scrollTo({top: 0, behavior: "smooth"});
 }
@@ -114,19 +173,24 @@ function handleEvent(payload) {
       renderPlan(event.steps);
       break;
     case "agent.started":
-      addProgress(event.label || event.agent || "에이전트 분석", false);
+      addProgress(agentLabel(event.agent), false);
       break;
     case "agent.completed":
       markLatestProgressDone();
       break;
-    case "tool.called":
-      addProgress(event.label || event.name || "자료 조회", false);
+    case "tool.called": {
+      const label = toolLabel(event);
+      if (typeof event.call === "string") state.toolLabels.set(event.call, label);
+      addProgress(`${label} 시작`, false);
       break;
-    case "tool.completed":
-      addProgress(event.summary || "자료 조회 완료", true);
+    }
+    case "tool.completed": {
+      const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
+      addProgress(`${label || "자료 조회"} 완료`, true);
       break;
+    }
     case "notice":
-      addProgress(event.text || "분석 알림", event.level !== "error");
+      addProgress(noticeLabel(event), event.level !== "error");
       break;
     case "turn.completed":
       if (state.phase === "approve") renderReport(event.answer, event.sources || []);

@@ -15,6 +15,8 @@ class FixtureEngine:
         self.calls: list[dict[str, Any]] = []
         self.seq = 0
         self.cancelled = False
+        self.deleted_sessions: list[str] = []
+        self.purge_count = 0
 
     async def stream_turn(self, *, request_id, question, phase, analysis_type, model, session, on_event):
         self.calls.append(
@@ -74,7 +76,7 @@ class FixtureEngine:
                     {
                         "type": "agent.started",
                         "agent": "main",
-                        "label": "리서치 보고서" if analysis_type == "report" else "종합 분석",
+                        "label": "Main Research Agent",
                         "tier": "deep",
                         "model": model["model"],
                     },
@@ -87,9 +89,9 @@ class FixtureEngine:
                     {
                         "type": "tool.called",
                         "call": "call-1",
-                        "name": "market_data",
+                        "name": "price_history",
                         "args": {"symbol": "NVDA"},
-                        "label": "시장 자료 수집",
+                        "label": "NVDA daily price history",
                         "kind": "data",
                     },
                 )
@@ -101,7 +103,7 @@ class FixtureEngine:
                     {
                         "type": "tool.completed",
                         "call": "call-1",
-                        "summary": "시장 자료 확인 완료",
+                        "summary": "Market data ready",
                         "chars": 20,
                         "source": "fixture",
                         "evidence": "e1",
@@ -148,6 +150,12 @@ class FixtureEngine:
         }
         self.seq += 1
         return envelope
+
+    async def delete_session(self, session: str) -> None:
+        self.deleted_sessions.append(session)
+
+    async def purge_sessions(self) -> None:
+        self.purge_count += 1
 
     async def cancel_all(self) -> None:
         return None

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Run final source-manifest and clean release-extraction acceptance checks."""
+"""Build a clean tracked source copy, then verify its exact release extraction."""
 
 from __future__ import annotations
 
@@ -88,6 +88,68 @@ def assert_source_manifest(source: Path) -> None:
         raise AssertionError("README contains the source checkout absolute path")
 
 
+def materialize_tracked_source(source: Path, destination: Path) -> None:
+    result = subprocess.run(
+        ["git", "-C", str(source), "ls-files", "-z"],
+        capture_output=True,
+        check=True,
+    )
+    destination.mkdir()
+    for raw in result.stdout.split(b"\0"):
+        if not raw:
+            continue
+        relative = Path(os.fsdecode(raw))
+        origin = source / relative
+        target = destination / relative
+        if origin.is_symlink() or not origin.is_file():
+            raise AssertionError(f"tracked source entry is not a regular file: {relative}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(origin, target)
+
+
+def run_checked(command: list[str], *, cwd: Path, environment: dict[str, str]) -> None:
+    print(f"clean source command: {' '.join(command)}", flush=True)
+    subprocess.run(command, cwd=cwd, env=environment, check=True)
+
+
+def build_and_verify_clean_source(source: Path, destination: Path) -> Path:
+    materialize_tracked_source(source, destination)
+    assert_source_manifest(destination)
+    environment = os.environ.copy()
+    environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PLAYWRIGHT_BROWSERS_PATH"] = str(destination / ".playwright")
+    run_checked([sys.executable, "-m", "venv", ".venv"], cwd=destination, environment=environment)
+    python = str(destination / ".venv" / "bin" / "python")
+    run_checked(
+        [python, "-m", "pip", "install", "-r", "requirements.lock", "-r", "requirements-dev.lock"],
+        cwd=destination,
+        environment=environment,
+    )
+    run_checked(["npm", "--prefix", "engine", "ci", "--ignore-scripts"], cwd=destination, environment=environment)
+    run_checked(["node", "engine/node_modules/bun/install.js"], cwd=destination, environment=environment)
+    run_checked(
+        ["npm", "--prefix", "engine", "run", "compile", "--", "--target", "current"],
+        cwd=destination,
+        environment=environment,
+    )
+    run_checked([python, "-m", "playwright", "install", "chromium"], cwd=destination, environment=environment)
+    run_checked(["./scripts/verify.sh"], cwd=destination, environment=environment)
+    run_checked(
+        [python, "scripts/build_release.py", "--target", "current"],
+        cwd=destination,
+        environment=environment,
+    )
+    archives = list((destination / "dist").glob("tradingagents-web-*.zip"))
+    if len(archives) != 1:
+        raise AssertionError("clean source build did not produce exactly one release archive")
+    run_checked(
+        [python, "scripts/verify_release.py", str(archives[0])],
+        cwd=destination,
+        environment=environment,
+    )
+    return archives[0]
+
+
 def configure_and_drive_ui(pdf_path: Path) -> dict[str, str]:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -143,6 +205,8 @@ def configure_and_drive_ui(pdf_path: Path) -> dict[str, str]:
     text = "\n".join(page.extract_text() or "" for page in PdfReader(str(pdf_path)).pages)
     if "검증용 종합 분석 결과" not in text or "NVDA" not in text:
         raise AssertionError("Hangul PDF text extraction failed")
+    if "핵심 위험만 다시 설명해 줘" not in text or "위험 요인을 먼저 검토해 줘" in text:
+        raise AssertionError("follow-up PDF contains mixed turn state")
     return {"pdf": str(pdf_path), "pdf_text": "Hangul extraction PASS"}
 
 
@@ -167,12 +231,16 @@ def run_acceptance(source: Path, archive: Path) -> None:
     source = source.resolve()
     archive = archive.resolve()
     assert_source_manifest(source)
-    evidence = verify_archive(archive, source)
     if port_is_open():
         raise RuntimeError("port 8765 is already in use")
     prefix = archive.stem
     with tempfile.TemporaryDirectory(prefix="tradingagents-acceptance-") as temporary_name:
         temporary = Path(temporary_name)
+        clean_source = temporary / "source"
+        clean_archive = build_and_verify_clean_source(source, clean_source)
+        evidence = verify_archive(archive, source)
+        if clean_archive.read_bytes() != archive.read_bytes():
+            raise AssertionError("clean source build does not match the supplied release archive")
         extraction = temporary / "extracted"
         clean_home = temporary / "home"
         state_home = temporary / "state"
@@ -234,7 +302,7 @@ def run_acceptance(source: Path, archive: Path) -> None:
         print(f"zip size: {evidence['size']} bytes")
         print(f"zip sha256: {evidence['sha256']}")
         print(f"exact run command: cd {release} && ./start.sh")
-        print("source test result: manifest and absolute-path checks PASS")
+        print("source test result: fresh tracked copy install/compile/verification/release build PASS")
         print("archive test result: clean extraction, HTTP/UI/PDF/security/shutdown checks PASS")
         print(f"supported target: {evidence['target']}")
         print(f"pdf result: {pdf_evidence['pdf_text']}")

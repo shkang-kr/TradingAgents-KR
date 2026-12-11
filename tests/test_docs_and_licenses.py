@@ -25,6 +25,15 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     assert "Nanum Gothic" in notice
     assert "engine/vendor/tradingagents/src/engine/factory.ts" in notice
     assert "engine/vendor/tradingagents/src/agents/prompts.ts" in notice
+    for relative in (
+        "engine/vendor/tradingagents/src/agents/prompts.ts",
+        "engine/vendor/tradingagents/src/config/credentials.ts",
+        "engine/vendor/tradingagents/src/engine/factory.ts",
+    ):
+        derived = (ROOT / relative).read_text()
+        assert "Modified by TradingAgents Web contributors" in derived
+        assert "Copyright 2026 Tauric Research" in derived
+        assert "SPDX-License-Identifier: Apache-2.0" in derived
 
     runtime = json.loads((ROOT / "THIRD_PARTY_LICENSES" / "runtime-packages.json").read_text())
     assert runtime["bun"] == "1.4.5"
@@ -73,6 +82,8 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "리포트 만들기",
         "종합 분석",
         "최근 20개",
+        "sessions",
+        "비정상 종료로 남은 세션",
         "Bun 1.4.5",
     )
     for phrase in required:

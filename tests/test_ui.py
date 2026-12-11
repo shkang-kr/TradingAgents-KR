@@ -112,6 +112,13 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(live_server, viewpor
         assert page.locator("a[href^='javascript:']").count() == 0
         assert "javascript:alert(1)" in page.locator("#source-list").text_content()
         assert page.locator("#pdf-button").is_enabled()
+        progress = page.locator("#progress-list").text_content()
+        assert "종합 분석 에이전트" in progress
+        assert "가격 이력 조회 · NVDA 시작" in progress
+        assert "가격 이력 조회 · NVDA 완료" in progress
+        assert "Main Research Agent" not in progress
+        assert "daily price history" not in progress
+        assert "Market data ready" not in progress
 
         page.locator("#followup").fill("핵심 위험만 다시 설명해 줘")
         page.locator("#followup-form button").click()

@@ -29,7 +29,7 @@ class EngineBridge:
         environment["TRADINGAGENTS_WEB_HOME"] = str(self.home)
         return environment
 
-    def _request(self, payload: dict[str, Any], secret: str) -> dict[str, Any]:
+    def _request(self, payload: dict[str, Any], secret: str | None = None) -> dict[str, Any]:
         try:
             process = subprocess.run(
                 [str(self.executable)],
@@ -42,7 +42,7 @@ class EngineBridge:
             )
         except (OSError, subprocess.SubprocessError) as error:
             raise BridgeError("엔진 확인 요청을 완료하지 못했습니다") from error
-        if secret in process.stdout or secret in process.stderr:
+        if secret and (secret in process.stdout or secret in process.stderr):
             raise BridgeError("엔진이 비밀 값을 출력했습니다")
         lines = [line for line in process.stdout.splitlines() if line.strip()]
         if process.returncode != 0 or len(lines) != 1:
@@ -68,6 +68,12 @@ class EngineBridge:
             },
             candidate,
         )
+
+    async def delete_session(self, session: str) -> None:
+        await asyncio.to_thread(self._request, {"command": "delete-session", "session": session})
+
+    async def purge_sessions(self) -> None:
+        await asyncio.to_thread(self._request, {"command": "purge-sessions"})
 
     async def stream_turn(
         self,

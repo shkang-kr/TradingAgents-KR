@@ -1,12 +1,14 @@
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
 
+import io
 import json
 import time
 from pathlib import Path
 
 from fake_engine import FixtureEngine
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError, validate_event_envelope
 from tradingagents_web.private_file import write_private_json
@@ -113,6 +115,22 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         assert engine.calls[0]["session"] is None
         assert all(call["session"] == "fixture-session" for call in engine.calls[1:])
 
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.question == "핵심 위험을 다시 설명해 줘"
+        assert research.revisions == []
+        assert research.approved_plan == []
+        assert research.answer is None
+        assert research.sources == []
+
+        response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        assert response.status_code == 202
+        wait_for_state(client, research_id, "ready_for_followup")
+        pdf = client.get(f"/api/research/{research_id}/pdf")
+        assert pdf.status_code == 200
+        pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf.content)).pages)
+        assert "핵심 위험을 다시 설명해 줘" in pdf_text
+        assert "위험 요인을 먼저 검토해 줘" not in pdf_text
+
 
 def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path) -> None:
     engine = FixtureEngine()
@@ -207,6 +225,8 @@ def test_inactive_research_retention_is_bounded(monkeypatch, tmp_path: Path) -> 
         assert client.get(f"/api/research/{research_ids[0]}").status_code == 404
         assert client.get(f"/api/research/{research_ids[1]}").status_code == 200
         assert client.get(f"/api/research/{research_ids[2]}/events", params={"once": "true"}).status_code == 200
+        assert engine.purge_count == 1
+        assert engine.deleted_sessions == ["fixture-session"]
 
 
 def test_event_envelope_validation_rejects_malformed_known_events() -> None:

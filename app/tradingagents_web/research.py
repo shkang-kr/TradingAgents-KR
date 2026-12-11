@@ -30,6 +30,10 @@ class ResearchEngine(Protocol):
         on_event: EventCallback,
     ) -> str: ...
 
+    async def delete_session(self, session: str) -> None: ...
+
+    async def purge_sessions(self) -> None: ...
+
     async def cancel_all(self) -> None: ...
 
 
@@ -88,6 +92,9 @@ class ResearchManager:
         self.max_inactive = max_inactive
         self.researches: dict[str, Research] = {}
 
+    async def start(self) -> None:
+        await self.engine.purge_sessions()
+
     async def create(
         self,
         *,
@@ -129,6 +136,12 @@ class ResearchManager:
     async def follow_up(self, research: Research, question: str) -> None:
         if research.state != "ready_for_followup":
             raise ResearchStateError("report is not ready for a follow-up")
+        research.question = question
+        research.plan = []
+        research.approved_plan = []
+        research.revisions = []
+        research.answer = None
+        research.sources = []
         await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
 
     async def cancel(self, research: Research) -> None:
@@ -206,15 +219,18 @@ class ResearchManager:
         finally:
             research.active = False
             research.last_accessed_at = datetime.now(UTC)
-            self._evict_inactive()
+            await self._evict_inactive()
 
-    def _evict_inactive(self) -> None:
+    async def _evict_inactive(self) -> None:
         inactive = sorted(
             (research for research in self.researches.values() if not research.active),
             key=lambda research: (research.last_accessed_at, research.created_at, research.id),
         )
-        for research in inactive[: max(0, len(inactive) - self.max_inactive)]:
+        evicted = inactive[: max(0, len(inactive) - self.max_inactive)]
+        for research in evicted:
             self.researches.pop(research.id, None)
+        for session in {research.engine_session for research in evicted if research.engine_session}:
+            await self.engine.delete_session(session)
 
     async def stream(self, research: Research, after: int = 0, *, once: bool = False) -> AsyncIterator[str]:
         cursor = max(after, 0)
@@ -241,3 +257,7 @@ class ResearchManager:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self.engine.cancel_all()
+        sessions = {research.engine_session for research in self.researches.values() if research.engine_session}
+        self.researches.clear()
+        for session in sessions:
+            await self.engine.delete_session(session)

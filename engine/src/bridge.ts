@@ -10,6 +10,8 @@ import type { Mode, ModelRoute } from "../vendor/tradingagents/src/contracts/ind
 import { endpointOf, message } from "../vendor/tradingagents/src/contracts/index.js";
 import {
   createEngine,
+  deleteSession,
+  listSessions,
   modelReplayKey,
   Session,
 } from "../vendor/tradingagents/src/engine/index.js";
@@ -146,6 +148,20 @@ async function verifyModel(command: Command): Promise<Json> {
   return { verified: true, status: await credentialStatus() } as Json;
 }
 
+async function deleteLocalSession(command: Command): Promise<Json> {
+  const session = text(command.session, "session");
+  const sessions = await listSessions(appHome(), { limit: Number.MAX_SAFE_INTEGER });
+  if (!sessions.some((item) => item.id === session)) return { deleted: false };
+  await deleteSession(appHome(), session);
+  return { deleted: true };
+}
+
+async function purgeLocalSessions(): Promise<Json> {
+  const sessions = await listSessions(appHome(), { limit: Number.MAX_SAFE_INTEGER });
+  for (const session of sessions) await deleteSession(appHome(), session.id);
+  return { deleted: sessions.length };
+}
+
 async function runTurn(command: Command): Promise<void> {
   const question = text(command.question, "question");
   const modelInput = command.model;
@@ -237,6 +253,12 @@ async function handle(command: Command): Promise<void> {
       safeWrite({ ok: true, requestId: command.requestId ?? null, result: await verifyModel(command) }, [secret]);
       return;
     }
+    case "delete-session":
+      safeWrite({ ok: true, requestId: command.requestId ?? null, result: await deleteLocalSession(command) });
+      return;
+    case "purge-sessions":
+      safeWrite({ ok: true, requestId: command.requestId ?? null, result: await purgeLocalSessions() });
+      return;
     case "turn":
       await runTurn(command);
       return;

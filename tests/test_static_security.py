@@ -24,6 +24,12 @@ class IdleEngine:
     async def stream_turn(self, **_kwargs):
         raise BridgeError("unused")
 
+    async def delete_session(self, _session):
+        return None
+
+    async def purge_sessions(self):
+        return None
+
     async def cancel_all(self):
         return None
 
