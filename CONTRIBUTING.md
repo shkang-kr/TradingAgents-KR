@@ -4,7 +4,7 @@ TradingAgents Web에 기여해 주셔서 감사합니다.
 
 ## 개발 환경
 
-Python 3.11~3.13, Node.js 22 이상, npm, ShellCheck가 필요합니다. 저장소를 포크해 별도 브랜치에서 작업하고 README의 **소스에서 개발 및 재빌드** 절차로 환경을 준비하세요.
+Python 3.11, Node.js 22 이상, npm, ShellCheck가 필요합니다. 저장소를 포크해 별도 브랜치에서 작업하고 README의 **소스에서 개발 및 재빌드** 절차로 환경을 준비하세요.
 
 ## 변경 원칙
 

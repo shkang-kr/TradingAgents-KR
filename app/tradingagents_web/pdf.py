@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import io
-import unicodedata
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
@@ -23,6 +23,8 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
 ASSETS = Path(__file__).resolve().parent / "assets" / "fonts"
 REGULAR_FONT = "TradingAgents-NanumGothic"
 BOLD_FONT = "TradingAgents-NanumGothic-Bold"
+MISSING_GLYPH_REPLACEMENT = "□"
+_CITATION = re.compile(r"\[\s*(e[1-9]\d*(?:\s*[,;]\s*e[1-9]\d*)*)\s*\]")
 
 
 @dataclass(frozen=True)
@@ -53,31 +55,41 @@ def _deliverable_title(analysis_type: str) -> str:
     return "리서치 보고서" if analysis_type == "report" else "종합 분석"
 
 
-def _report_text(content: ReportContent, *, include_cover: bool, include_approved_scope: bool) -> str:
-    title = _deliverable_title(content.analysis_type)
-    parts = [content.question, content.model, title, content.answer]
-    if include_cover:
-        parts.extend(["질문", "사용 모델", "분석 유형", "작성일"])
-    if include_approved_scope:
-        parts.extend(["승인된 조사 범위", "반영한 범위 수정", *content.approved_scope, *content.revisions])
-    parts.append("인용 자료")
-    for source in content.sources:
-        parts.extend(str(source.get(name, "")) for name in ("n", "label", "tool", "source", "asOf"))
-    return "\n".join(parts)
+def normalize_citations(answer: str, sources: list[dict[str, Any]]) -> str:
+    numbers = {
+        source["id"]: source["n"]
+        for source in sources
+        if isinstance(source.get("id"), str)
+        and isinstance(source.get("n"), int)
+        and not isinstance(source.get("n"), bool)
+        and source["n"] > 0
+    }
+
+    def replace(match: re.Match[str]) -> str:
+        cited: list[int] = []
+        for evidence_id in re.split(r"[,;]", match.group(1)):
+            number = numbers.get(evidence_id.strip())
+            if number is not None and number not in cited:
+                cited.append(number)
+        return f"[{', '.join(str(number) for number in cited)}]" if cited else match.group(0)
+
+    return _CITATION.sub(replace, answer)
 
 
-def _verify_glyphs(text: str) -> None:
+def _replace_missing_glyphs(text: str) -> str:
     _register_fonts()
-    font = pdfmetrics.getFont(REGULAR_FONT)
-    available = font.face.charWidths
-    missing = sorted({character for character in text if not character.isspace() and ord(character) not in available})
-    if missing:
-        description = ", ".join(f"U+{ord(character):04X} {unicodedata.name(character, 'UNKNOWN')}" for character in missing)
-        raise ValueError(f"번들 글꼴에 없는 문자가 있습니다: {description}")
+    available = pdfmetrics.getFont(REGULAR_FONT).face.charWidths
+    return "".join(
+        character
+        if character.isspace() or ord(character) in available
+        else MISSING_GLYPH_REPLACEMENT
+        for character in text
+    )
 
 
 def _paragraph(text: str, style: ParagraphStyle) -> Paragraph:
-    return Paragraph(escape(text).replace("\n", "<br/>"), style)
+    safe_text = _replace_missing_glyphs(text)
+    return Paragraph(escape(safe_text).replace("\n", "<br/>"), style)
 
 
 def build_report_pdf(
@@ -87,12 +99,7 @@ def build_report_pdf(
     include_approved_scope: bool = True,
 ) -> bytes:
     """Build an A4 report entirely in memory."""
-    text = _report_text(
-        content,
-        include_cover=include_cover,
-        include_approved_scope=include_approved_scope,
-    )
-    _verify_glyphs(text)
+    _register_fonts()
 
     styles = getSampleStyleSheet()
     body = ParagraphStyle(
@@ -171,7 +178,8 @@ def build_report_pdf(
                 story.append(_paragraph(f"{index}. {revision}", body))
 
     story.append(_paragraph(deliverable_title, heading))
-    for paragraph in content.answer.split("\n\n"):
+    answer = normalize_citations(content.answer, content.sources)
+    for paragraph in answer.split("\n\n"):
         if paragraph.strip():
             story.append(_paragraph(paragraph.strip(), body))
 

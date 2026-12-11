@@ -7,7 +7,7 @@ ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
 
 if [ ! -x .venv/bin/python ]; then
-    printf '%s\n' '먼저 Python 3.11~3.13 가상 환경을 .venv에 만드세요.' >&2
+    printf '%s\n' '먼저 Python 3.11 가상 환경을 .venv에 만드세요.' >&2
     exit 1
 fi
 

@@ -26,6 +26,7 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     expected_modified = {
         "engine/vendor/tradingagents/src/agents/prompts.ts",
         "engine/vendor/tradingagents/src/config/credentials.ts",
+        "engine/vendor/tradingagents/src/config/settings.ts",
         "engine/vendor/tradingagents/src/engine/factory.ts",
         "engine/vendor/tradingagents/src/models/openai-compatible.ts",
         "engine/vendor/tradingagents/src/models/providers.ts",
@@ -95,6 +96,8 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     )
     for phrase in required:
         assert phrase in readme
+    assert "Python **3.11**" in readme
+    assert "Python **3.11, 3.12, 3.13**" not in readme
 
 
 def test_publishable_text_has_no_machine_specific_path() -> None:

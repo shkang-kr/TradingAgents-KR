@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to ignore structured model profiles in legacy key collection.
 /**
  * The user's settings, from `config.json` and `credentials.json` in the home directory, with
  * environment variables taking precedence field by field (flags over both), and the writers of
@@ -279,7 +280,8 @@ export async function loadSettings(
         ...Object.values(KEY_VARS).flatMap((names) => names.map((name) => env[name])),
         ...Object.values(credentials),
       ]
-        .map((value) => value?.trim())
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim())
         .filter((value): value is string => Boolean(value)),
     ),
   ];

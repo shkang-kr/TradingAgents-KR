@@ -18,6 +18,7 @@ import {
 import {
   readCredentials,
   writeCredentials,
+  writeModelCredential,
 } from "../vendor/tradingagents/src/config/credentials.js";
 import { TauricApplications } from "../vendor/tradingagents/src/data/tauric/applications.js";
 import { selfTestEvents, selfTestTurnEvents } from "./protocol.js";
@@ -87,12 +88,14 @@ function safeWrite(value: unknown, secrets: readonly string[] = []): void {
 async function credentialStatus(): Promise<Json> {
   const problems: string[] = [];
   const stored = await readCredentials(credentialsPath(), problems);
+  const models = stored.modelProfiles?.map((profile) => profile.model) ??
+    (stored.model && stored.modelName ? [stored.modelName] : []);
   return {
     tauric: { configured: Boolean(stored.tauric), mask: stored.tauric ? MASK : null },
     model: {
-      configured: Boolean(stored.model),
-      mask: stored.model ? MASK : null,
-      endpoint: stored.modelEndpoint ?? null,
+      configured: models.length > 0,
+      mask: models.length > 0 ? MASK : null,
+      models,
     },
     safe: problems.length === 0,
   };
@@ -120,10 +123,10 @@ async function verifyModel(command: Command): Promise<Json> {
   const baseURL = modelEndpoint(command.baseURL);
   const model = text(command.model, "model");
   if (deterministicSelfTest()) {
-    await writeCredentials(credentialsPath(), {
-      model: secret,
-      modelEndpoint: endpointOf(baseURL.toString()),
-      modelName: model,
+    await writeModelCredential(credentialsPath(), {
+      apiKey: secret,
+      endpoint: endpointOf(baseURL.toString()),
+      model,
     });
     return { verified: true, status: await credentialStatus() } as Json;
   }
@@ -140,10 +143,10 @@ async function verifyModel(command: Command): Promise<Json> {
   });
   if (!response.ok) throw new Error("model verification failed");
   await response.body?.cancel().catch(() => undefined);
-  await writeCredentials(credentialsPath(), {
-    model: secret,
-    modelEndpoint: endpointOf(baseURL.toString()),
-    modelName: model,
+  await writeModelCredential(credentialsPath(), {
+    apiKey: secret,
+    endpoint: endpointOf(baseURL.toString()),
+    model,
   });
   return { verified: true, status: await credentialStatus() } as Json;
 }
@@ -172,17 +175,19 @@ async function runTurn(command: Command): Promise<void> {
   const outputIntent = analysisType(command.analysisType);
   const problems: string[] = [];
   const stored = await readCredentials(credentialsPath(), problems);
-  if (
-    problems.length ||
-    !stored.model ||
-    stored.modelEndpoint !== endpointOf(baseURL) ||
-    stored.modelName !== modelName
-  ) {
+  const endpoint = endpointOf(baseURL);
+  const verified = stored.modelProfiles?.find(
+    (profile) => profile.endpoint === endpoint && profile.model === modelName,
+  );
+  const legacyKey =
+    stored.modelEndpoint === endpoint && stored.modelName === modelName ? stored.model : undefined;
+  const modelKey = verified?.apiKey ?? legacyKey;
+  if (problems.length || !modelKey) {
     throw new Error("verified model credentials are required");
   }
   if (deterministicSelfTest()) {
     for (const event of selfTestTurnEvents(question, String(command.phase ?? "plan"), outputIntent)) {
-      safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [stored.model, stored.tauric ?? ""]);
+      safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [modelKey, stored.tauric ?? ""]);
     }
     safeWrite({
       ok: true,
@@ -196,7 +201,7 @@ async function runTurn(command: Command): Promise<void> {
     provider: "openai-compatible",
     model: modelName,
     baseURL,
-    apiKey: stored.model,
+    apiKey: modelKey,
     thinking: "none",
     sampling: { thinking: {}, plain: {} },
     api: "responses",
@@ -210,7 +215,7 @@ async function runTurn(command: Command): Promise<void> {
       version: "1.0.2-web",
       dataDir: home,
       ...(stored.tauric ? { tauricKey: stored.tauric } : {}),
-      secrets: [stored.model as string, ...(stored.tauric ? [stored.tauric] : [])],
+      secrets: [modelKey, ...(stored.tauric ? [stored.tauric] : [])],
       asks: false,
       outputIntent,
       ...init,
@@ -226,7 +231,7 @@ async function runTurn(command: Command): Promise<void> {
   const turn = session.ask(actualQuestion, { mode });
   try {
     for await (const event of turn.events) {
-      safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [stored.model, stored.tauric ?? ""]);
+      safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [modelKey, stored.tauric ?? ""]);
     }
     await turn.outcome;
     safeWrite({ ok: true, requestId: command.requestId ?? null, session: session.id, done: true });

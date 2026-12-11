@@ -100,6 +100,8 @@ def test_success_exposes_only_fixed_mask(monkeypatch, tmp_path: Path) -> None:
     assert sentinel not in response.text
     assert response.json()["model"]["mask"] == "••••••••"
     assert response.json()["model"]["configured"] is True
+    assert response.json()["model"]["models"] == ["openai.gpt-5"]
+    assert "endpoint" not in response.json()["model"]
 
 
 def test_validation_errors_do_not_echo_body(monkeypatch, tmp_path: Path) -> None:

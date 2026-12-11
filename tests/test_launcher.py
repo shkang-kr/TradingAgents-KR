@@ -23,7 +23,8 @@ def test_launchers_are_portable_local_and_executable() -> None:
     assert 'ROOT_DIR=$(CDPATH=\'\' cd -- "$(dirname -- "$0")" && pwd)' in start
     assert 'exec "$ROOT_DIR/start.sh"' in wrapper
     assert '"$PYTHON" -m venv "$ROOT_DIR/.venv"' in start
-    assert "3, 11" in start and "3, 13" in start
+    assert "sys.version_info[:2] != (3, 11)" in start
+    assert "python3.12" not in start and "python3.13" not in start
     assert "127.0.0.1:8765/health" in start
     assert 'trap on_signal INT TERM HUP' in start
     assert 'host=HOST' in main and 'PORT = 8765' in (ROOT / "app" / "tradingagents_web" / "app.py").read_text()

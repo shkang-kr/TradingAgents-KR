@@ -111,12 +111,13 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     assert "수정된 범위: 하방 위험을 포함해 줘" in text
     assert "한국어 종합 분석 결과입니다" in text
     assert "[1]" in text
+    assert "[e1]" not in text
     font_names = _font_names(reader)
     assert any("NanumGothic" in name for name in font_names)
     assert any("Bold" in name for name in font_names)
 
 
-def test_pdf_preferences_and_missing_glyph_validation() -> None:
+def test_pdf_preferences_and_missing_glyph_replacement() -> None:
     content = ReportContent(
         question="미국 주식 분석",
         model="openai.gpt-5",
@@ -133,16 +134,23 @@ def test_pdf_preferences_and_missing_glyph_validation() -> None:
     assert "승인된 범위" not in text
     assert "한국어 결과" in text
 
-    with pytest.raises(ValueError, match="글꼴에 없는 문자"):
-        build_report_pdf(
-            ReportContent(
-                question="이모지 😀",
-                model=content.model,
-                analysis_type=content.analysis_type,
-                created_at=content.created_at,
-                approved_scope=[],
-                revisions=[],
-                answer=content.answer,
-                sources=[],
+    replacement_reader = PdfReader(
+        io.BytesIO(
+            build_report_pdf(
+                ReportContent(
+                    question="이모지 😀도 포함",
+                    model=content.model,
+                    analysis_type=content.analysis_type,
+                    created_at=content.created_at,
+                    approved_scope=[],
+                    revisions=[],
+                    answer="한국어 결과 😀",
+                    sources=[],
+                )
             )
         )
+    )
+    replacement_text = "\n".join(page.extract_text() or "" for page in replacement_reader.pages)
+    assert "이모지 □도 포함" in replacement_text
+    assert "한국어 결과 □" in replacement_text
+    assert "😀" not in replacement_text

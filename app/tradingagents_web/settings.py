@@ -46,6 +46,42 @@ class PdfPreferences(BaseModel):
     include_approved_scope: bool = True
 
 
+def _credential_profiles(credentials: dict[str, Any]) -> list[dict[str, str]]:
+    profiles: list[dict[str, str]] = []
+    stored = credentials.get("modelProfiles")
+    if isinstance(stored, list):
+        for profile in stored:
+            if not isinstance(profile, dict):
+                continue
+            api_key = profile.get("apiKey")
+            endpoint = profile.get("endpoint")
+            model = profile.get("model")
+            if all(isinstance(value, str) and value for value in (api_key, endpoint, model)):
+                profiles.append({"apiKey": api_key, "endpoint": endpoint, "model": model})
+    legacy = (credentials.get("model"), credentials.get("modelEndpoint"), credentials.get("modelName"))
+    if all(isinstance(value, str) and value for value in legacy):
+        profiles.append({"apiKey": legacy[0], "endpoint": legacy[1], "model": legacy[2]})
+    return profiles
+
+
+def _settings_profiles(settings: dict[str, Any]) -> list[dict[str, str]]:
+    profiles: list[dict[str, str]] = []
+    stored = settings.get("model_profiles")
+    if isinstance(stored, list):
+        for profile in stored:
+            if not isinstance(profile, dict):
+                continue
+            endpoint = profile.get("endpoint")
+            model = profile.get("model")
+            if isinstance(endpoint, str) and endpoint and isinstance(model, str) and model:
+                profiles.append({"endpoint": endpoint, "model": model})
+    endpoint = settings.get("model_endpoint")
+    model = settings.get("model")
+    if isinstance(endpoint, str) and endpoint and isinstance(model, str) and model:
+        profiles.append({"endpoint": endpoint, "model": model})
+    return profiles
+
+
 class SettingsStore:
     def __init__(self, home: Path) -> None:
         self.home = home
@@ -55,22 +91,25 @@ class SettingsStore:
     def public(self) -> dict[str, Any]:
         settings = read_private_json(self.settings_path) or {}
         credentials = read_private_json(self.credentials_path) or {}
-        model_configured = (
-            isinstance(credentials.get("model"), str)
-            and isinstance(settings.get("model"), str)
-            and credentials.get("modelName") == settings.get("model")
-            and credentials.get("modelEndpoint") == settings.get("model_endpoint")
-        )
+        credential_profiles = _credential_profiles(credentials)
+        models: list[str] = []
+        for profile in _settings_profiles(settings):
+            verified = any(
+                credential["model"] == profile["model"]
+                and credential["endpoint"] == profile["endpoint"]
+                for credential in credential_profiles
+            )
+            if verified and profile["model"] not in models:
+                models.append(profile["model"])
         return {
             "tauric": {
                 "configured": isinstance(credentials.get("tauric"), str),
                 "mask": MASK if isinstance(credentials.get("tauric"), str) else None,
             },
             "model": {
-                "configured": model_configured,
-                "mask": MASK if model_configured else None,
-                "endpoint": settings.get("model_endpoint"),
-                "model": settings.get("model"),
+                "configured": bool(models),
+                "mask": MASK if models else None,
+                "models": models,
             },
             "pdf": self.pdf_preferences().model_dump(),
         }
@@ -93,20 +132,25 @@ class SettingsStore:
     def research_model(self, selected_model: str) -> dict[str, Any] | None:
         settings = read_private_json(self.settings_path) or {}
         credentials = read_private_json(self.credentials_path) or {}
-        endpoint = settings.get("model_endpoint")
-        verified_model = settings.get("model")
-        if (
-            not isinstance(credentials.get("model"), str)
-            or not isinstance(endpoint, str)
-            or not isinstance(verified_model, str)
-            or selected_model != verified_model
-            or credentials.get("modelName") != verified_model
-            or credentials.get("modelEndpoint") != endpoint
-        ):
+        metadata = next(
+            (profile for profile in _settings_profiles(settings) if profile["model"] == selected_model),
+            None,
+        )
+        if metadata is None:
             return None
-        return {"baseURL": endpoint, "model": verified_model}
+        verified = any(
+            profile["model"] == selected_model and profile["endpoint"] == metadata["endpoint"]
+            for profile in _credential_profiles(credentials)
+        )
+        if not verified:
+            return None
+        return {"baseURL": metadata["endpoint"], "model": selected_model}
 
     def save_model_metadata(self, *, endpoint: str, model: str) -> None:
         settings = read_private_json(self.settings_path) or {}
-        settings.update(model_endpoint=endpoint, model=model)
+        profiles = [profile for profile in _settings_profiles(settings) if profile["model"] != model]
+        profiles.append({"endpoint": endpoint, "model": model})
+        settings.pop("model_endpoint", None)
+        settings.pop("model", None)
+        settings["model_profiles"] = profiles
         write_private_json(self.settings_path, settings)

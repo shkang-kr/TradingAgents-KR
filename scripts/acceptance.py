@@ -164,9 +164,17 @@ def configure_and_drive_ui(pdf_path: Path) -> dict[str, str]:
         page.locator("#model-key").fill(SENTINEL)
         page.locator("#model-form button[type=submit]").click()
         page.get_by_text("Bedrock 모델 연결을 확인했습니다.", exact=True).wait_for()
+        page.locator("#settings-model").select_option("openai.gpt-5-mini")
+        page.locator("#model-key").fill(SENTINEL)
+        with page.expect_response("**/api/settings/model") as model_response:
+            page.locator("#model-form button[type=submit]").click()
+        if model_response.value.status != 200:
+            raise AssertionError("second model profile was not verified")
         page.get_by_label("설정 닫기").click()
 
-        page.locator("#model-select").select_option("openai.gpt-5")
+        if page.locator("#model-select option").all_text_contents() != ["openai.gpt-5", "openai.gpt-5-mini"]:
+            raise AssertionError("verified model profiles were not exposed as model IDs")
+        page.locator("#model-select").select_option("openai.gpt-5-mini")
         page.locator("input[name='analysis-type'][value='comprehensive']").check()
         page.locator("#question").fill("NVDA의 밸류에이션과 위험을 종합 분석해 줘")
         page.locator("#research-form button[type=submit]").click()
@@ -184,8 +192,12 @@ def configure_and_drive_ui(pdf_path: Path) -> dict[str, str]:
         page.locator("#followup").fill("핵심 위험만 다시 설명해 줘")
         page.locator("#followup-form button").click()
         page.get_by_text("질문 범위: 핵심 위험만 다시 설명해 줘", exact=True).wait_for()
+        if page.locator("#progress-list li").count() != 0:
+            raise AssertionError("follow-up retained prior turn progress")
         page.locator("#approve-plan").click()
         page.get_by_text("검증용 종합 분석 결과입니다.", exact=False).wait_for()
+        if page.locator("#progress-list li").count() != 3:
+            raise AssertionError("follow-up progress contains mixed turn entries")
 
         with page.expect_download() as download_info:
             page.locator("#pdf-button").click()
@@ -205,6 +217,8 @@ def configure_and_drive_ui(pdf_path: Path) -> dict[str, str]:
     text = "\n".join(page.extract_text() or "" for page in PdfReader(str(pdf_path)).pages)
     if "검증용 종합 분석 결과" not in text or "NVDA" not in text:
         raise AssertionError("Hangul PDF text extraction failed")
+    if "[1]" not in text or "[e1]" in text:
+        raise AssertionError("PDF citations were not normalized to source numbers")
     if "핵심 위험만 다시 설명해 줘" not in text or "위험 요인을 먼저 검토해 줘" in text:
         raise AssertionError("follow-up PDF contains mixed turn state")
     return {"pdf": str(pdf_path), "pdf_text": "Hangul extraction PASS"}

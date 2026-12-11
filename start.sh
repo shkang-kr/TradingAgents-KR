@@ -18,9 +18,9 @@ case "$OS-$ARCH" in
 esac
 
 find_python() {
-    for candidate in python3.13 python3.12 python3.11 python3; do
+    for candidate in python3.11 python3; do
         if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c \
-            'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] <= (3, 13)))'; then
+            'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
             command -v "$candidate"
             return 0
         fi
@@ -30,14 +30,14 @@ find_python() {
 
 if [ -x "$ROOT_DIR/.venv/bin/python" ]; then
     PYTHON="$ROOT_DIR/.venv/bin/python"
-    if ! "$PYTHON" -c 'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] <= (3, 13)))'; then
-        printf '%s\n' '.venv의 Python 버전은 3.11~3.13이어야 합니다.' >&2
+    if ! "$PYTHON" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+        printf '%s\n' '.venv의 Python 버전은 3.11이어야 합니다.' >&2
         printf '%s\n' '.venv를 직접 삭제한 뒤 지원 버전으로 다시 실행하세요.' >&2
         exit 1
     fi
 else
     if ! PYTHON=$(find_python); then
-        printf '%s\n' 'Python 3.11~3.13을 찾지 못했습니다.' >&2
+        printf '%s\n' 'Python 3.11을 찾지 못했습니다.' >&2
         printf '%s\n' 'README의 Python 설치/업그레이드 안내를 따른 뒤 다시 실행하세요.' >&2
         exit 1
     fi

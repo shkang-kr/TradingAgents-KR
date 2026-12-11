@@ -9,6 +9,7 @@ source incorporates OpenAI Responses API support represented by upstream
 commit f151375bc429f185b7a0015346174935c895df95, including changes to:
 
 - engine/vendor/tradingagents/src/config/credentials.ts
+- engine/vendor/tradingagents/src/config/settings.ts
 - engine/vendor/tradingagents/src/engine/factory.ts
 - engine/vendor/tradingagents/src/models/openai-compatible.ts
 - engine/vendor/tradingagents/src/models/providers.ts
@@ -18,6 +19,7 @@ bind stored model credentials to the verified model name in:
 
 - engine/vendor/tradingagents/src/agents/prompts.ts
 - engine/vendor/tradingagents/src/config/credentials.ts
+- engine/vendor/tradingagents/src/config/settings.ts
 - engine/vendor/tradingagents/src/engine/factory.ts
 
 The web bridge and composition around that source are original files under

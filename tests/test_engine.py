@@ -99,8 +99,31 @@ def test_model_key_is_saved_only_after_authenticated_success(tmp_path: Path) -> 
         assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
         assert stat.S_IMODE(credentials.stat().st_mode) == 0o600
         stored = json.loads(credentials.read_text())
-        assert stored["model"] == sentinel
-        assert stored["modelName"] == "test-model"
+        assert stored["modelProfiles"] == [
+            {
+                "apiKey": sentinel,
+                "endpoint": f"http://127.0.0.1:{server.server_port}",
+                "model": "test-model",
+            }
+        ]
+
+        second_command = json.dumps(
+            {
+                "command": "verify-model",
+                "candidate": sentinel,
+                "baseURL": f"http://127.0.0.1:{server.server_port}",
+                "model": "second-test-model",
+            }
+        ) + "\n"
+        second = subprocess.run(
+            [str(ENGINE)], input=second_command, text=True, capture_output=True, env=environment, check=True
+        )
+        assert json.loads(second.stdout)["ok"] is True
+        stored = json.loads(credentials.read_text())
+        assert [profile["model"] for profile in stored["modelProfiles"]] == [
+            "test-model",
+            "second-test-model",
+        ]
     finally:
         server.shutdown()
         server.server_close()

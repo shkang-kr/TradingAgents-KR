@@ -4,8 +4,9 @@
 
 const state = {
   researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [],
-  toolLabels: new Map()
+  toolLabels: new Map(), turnActive: false
 };
+const CANCEL_TIMEOUT_MS = 10000;
 const byId = (id) => document.getElementById(id);
 
 const AGENT_LABELS = {
@@ -120,6 +121,7 @@ function stage(name) {
 
 function beginWorkspace(question, analysisType) {
   state.analysisType = analysisType;
+  state.turnActive = true;
   setText(elements.title, question);
   setText(elements.reportTitle, analysisType === "report" ? "리서치 보고서" : "종합 분석");
   show(elements.researchView, false);
@@ -207,6 +209,7 @@ function handleEvent(payload) {
 function handleWebState(payload) {
   if (payload.state === "running") {
     state.phase = payload.phase;
+    state.turnActive = true;
     show(elements.cancel, true);
     setControlsDisabled(true);
     if (payload.phase === "approve") {
@@ -223,6 +226,7 @@ function handleWebState(payload) {
     }
     return;
   }
+  state.turnActive = false;
   show(elements.cancel, false);
   setControlsDisabled(false);
   if (payload.state === "awaiting_approval") {
@@ -312,10 +316,10 @@ async function loadSettings(openWhenMissing = true) {
     elements.pdfCover.checked = settings.pdf.include_cover !== false;
     elements.pdfScope.checked = settings.pdf.include_approved_scope !== false;
   }
-  if (settings.model && settings.model.configured && typeof settings.model.model === "string") {
-    setVerifiedModel(settings.model.model);
+  if (settings.model && settings.model.configured && Array.isArray(settings.model.models)) {
+    setVerifiedModels(settings.model.models);
   } else {
-    setVerifiedModel(null);
+    setVerifiedModels([]);
   }
   if (openWhenMissing && (!settings.model || !settings.model.configured)) openSettings();
   return settings;
@@ -326,19 +330,27 @@ function updateConnection(element, connected) {
   element.classList.toggle("connected", Boolean(connected));
 }
 
-function setVerifiedModel(model) {
+function setVerifiedModels(models, preferred = null) {
+  const verified = Array.isArray(models)
+    ? models.filter((model, index) => typeof model === "string" && model && models.indexOf(model) === index)
+    : [];
   elements.model.replaceChildren();
-  const option = document.createElement("option");
-  if (typeof model === "string" && model) {
-    option.value = model;
-    setText(option, model);
+  if (verified.length) {
+    verified.forEach((model) => {
+      const option = document.createElement("option");
+      option.value = model;
+      setText(option, model);
+      elements.model.append(option);
+    });
+    elements.model.value = verified.includes(preferred) ? preferred : verified[0];
     elements.model.disabled = false;
-  } else {
-    option.value = "";
-    setText(option, "설정에서 모델을 확인해 주세요");
-    elements.model.disabled = true;
+    return;
   }
+  const option = document.createElement("option");
+  option.value = "";
+  setText(option, "설정에서 모델을 확인해 주세요");
   elements.model.append(option);
+  elements.model.disabled = true;
 }
 
 function openSettings() {
@@ -393,6 +405,8 @@ elements.followupForm.addEventListener("submit", async (event) => {
       method: "POST", body: JSON.stringify({question})
     });
     elements.followup.value = "";
+    elements.progressList.replaceChildren();
+    state.toolLabels.clear();
     show(elements.reportPanel, false);
     show(elements.planPanel, true);
   } catch (error) { showError(error.message); }
@@ -409,12 +423,37 @@ elements.cancel.addEventListener("click", async () => {
   catch (error) { showError(error.message); }
 });
 
-byId("new-research").addEventListener("click", () => {
+function resetResearch() {
   if (state.source) state.source.close();
+  state.source = null;
   state.researchId = null;
+  state.turnActive = false;
   show(elements.workspace, false);
   show(elements.researchView, true);
   elements.question.focus();
+}
+
+async function cancelActiveResearch() {
+  if (!state.researchId || !state.turnActive) return true;
+  if (!window.confirm("진행 중인 분석을 취소하고 새 리서치를 시작할까요?")) return false;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), CANCEL_TIMEOUT_MS);
+  try {
+    await api(`/api/research/${encodeURIComponent(state.researchId)}/cancel`, {
+      method: "POST", signal: controller.signal
+    });
+    return true;
+  } catch (error) {
+    showError(error.name === "AbortError" ? "분석 취소 시간이 초과되었습니다." : error.message);
+    return false;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+byId("new-research").addEventListener("click", async () => {
+  if (!await cancelActiveResearch()) return;
+  resetResearch();
 });
 byId("open-settings").addEventListener("click", openSettings);
 
@@ -455,7 +494,7 @@ byId("model-form").addEventListener("submit", async (event) => {
       body: JSON.stringify({candidate, base_url: byId("endpoint").value, model: byId("settings-model").value})
     });
     updateConnection(elements.bedrockStatus, settings.model.configured);
-    setVerifiedModel(settings.model.model);
+    setVerifiedModels(settings.model.models, byId("settings-model").value);
     setText(elements.settingsMessage, "Bedrock 모델 연결을 확인했습니다.");
   } catch (error) { setText(elements.settingsMessage, error.message); }
 });

@@ -45,49 +45,87 @@ def test_symlink_is_refused(tmp_path: Path) -> None:
         write_private_json(link, {"model": "replacement"})
 
 
-def test_public_settings_never_return_credentials(tmp_path: Path) -> None:
+def test_public_settings_never_return_credentials_or_endpoints(tmp_path: Path) -> None:
     sentinel = "sentinel-secret-value"
+    second_secret = "second-sentinel-secret"
     write_private_json(
         tmp_path / "credentials.json",
         {
             "tauric": sentinel,
-            "model": sentinel,
-            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
-            "modelName": "openai.gpt-5",
+            "modelProfiles": [
+                {
+                    "apiKey": sentinel,
+                    "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+                    "model": "openai.gpt-5",
+                },
+                {
+                    "apiKey": second_secret,
+                    "endpoint": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+                    "model": "openai.gpt-5-mini",
+                },
+            ],
         },
     )
     write_private_json(
         tmp_path / "settings.json",
         {
-            "model_endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
-            "model": "openai.gpt-5",
+            "model_profiles": [
+                {
+                    "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+                    "model": "openai.gpt-5",
+                },
+                {
+                    "endpoint": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+                    "model": "openai.gpt-5-mini",
+                },
+            ]
         },
     )
     public = SettingsStore(tmp_path).public()
     assert sentinel not in repr(public)
+    assert second_secret not in repr(public)
+    assert "amazonaws.com" not in repr(public)
     assert public["tauric"]["mask"] == "••••••••"
-    assert public["model"]["mask"] == "••••••••"
+    assert public["model"] == {
+        "configured": True,
+        "mask": "••••••••",
+        "models": ["openai.gpt-5", "openai.gpt-5-mini"],
+    }
 
 
-def test_research_model_is_bound_to_verified_metadata(tmp_path: Path) -> None:
+def test_research_model_is_bound_to_each_verified_profile(tmp_path: Path) -> None:
     write_private_json(
         tmp_path / "credentials.json",
         {
-            "model": "sentinel-secret-value",
-            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
-            "modelName": "openai.gpt-5",
-        },
-    )
-    write_private_json(
-        tmp_path / "settings.json",
-        {
-            "model_endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
-            "model": "openai.gpt-5",
+            "modelProfiles": [
+                {
+                    "apiKey": "sentinel-secret-value",
+                    "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+                    "model": "openai.gpt-5",
+                },
+                {
+                    "apiKey": "second-sentinel-secret",
+                    "endpoint": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+                    "model": "openai.gpt-5-mini",
+                },
+            ]
         },
     )
     store = SettingsStore(tmp_path)
+    store.save_model_metadata(
+        endpoint="https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        model="openai.gpt-5",
+    )
+    store.save_model_metadata(
+        endpoint="https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+        model="openai.gpt-5-mini",
+    )
     assert store.research_model("openai.gpt-5") == {
         "baseURL": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
         "model": "openai.gpt-5",
     }
-    assert store.research_model("openai.gpt-5-mini") is None
+    assert store.research_model("openai.gpt-5-mini") == {
+        "baseURL": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+        "model": "openai.gpt-5-mini",
+    }
+    assert store.research_model("openai.gpt-5-nano") is None

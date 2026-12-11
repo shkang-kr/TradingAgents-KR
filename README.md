@@ -21,7 +21,7 @@ macOS Finder에서는 `start.command`를 더블 클릭해도 됩니다. 처음 �
 
 ## 사전 준비: Python 설치 또는 업그레이드
 
-Python **3.11, 3.12, 3.13** 중 하나가 필요합니다. 먼저 확인하세요.
+Python **3.11**이 필요합니다. 먼저 확인하세요.
 
 ```sh
 python3 --version
@@ -30,7 +30,7 @@ python3 --version
 macOS에서는 [python.org](https://www.python.org/downloads/macos/) 설치 프로그램이나 Homebrew를 사용할 수 있습니다.
 
 ```sh
-brew install python@3.13
+brew install python@3.11
 ```
 
 `start.sh` 자체는 `sudo`를 사용하지 않습니다. Python을 업그레이드한 뒤 기존 `.venv`가 이전 버전을 사용하면 애플리케이션 폴더의 `.venv`만 삭제하고 다시 실행하세요.
@@ -43,11 +43,11 @@ brew install python@3.13
 - **Amazon Bedrock API Key**: 사용할 AWS 계정의 Amazon Bedrock 콘솔에서 OpenAI 호환 API 키를 발급받습니다. 선택한 모델과 리전의 Bedrock 사용 권한이 필요합니다.
 - Bedrock Endpoint는 `https://bedrock-runtime.<리전>.amazonaws.com/openai/v1` 형식을 사용합니다.
 
-키는 실제 인증 요청이 성공한 뒤에만 저장됩니다. 화면에는 저장된 키 전체를 다시 표시하지 않습니다. 키를 소스, 이슈, 로그에 붙여 넣지 마세요.
+키는 실제 인증 요청이 성공한 뒤에만 저장됩니다. Bedrock 모델은 여러 개를 차례로 확인해 저장할 수 있으며, 랜딩 페이지에는 키나 Endpoint 없이 확인된 모델 ID 목록만 표시됩니다. 화면에는 저장된 키 전체를 다시 표시하지 않습니다. 키를 소스, 이슈, 로그에 붙여 넣지 마세요.
 
 ## 사용 방법
 
-1. 랜딩 페이지에서 설정에서 확인한 모델을 선택합니다.
+1. 랜딩 페이지에서 설정에서 확인한 모델 목록 중 사용할 모델을 선택합니다.
 2. 필요한 결과 유형으로 **리포트 만들기** 또는 **종합 분석**을 선택합니다.
 3. 미국 증권 티커나 질문을 한국어로 입력합니다.
 4. 제안된 조사 범위를 검토합니다. 필요한 내용을 자유롭게 적어 계획을 다시 만들 수 있습니다.
@@ -92,7 +92,7 @@ shasum -a 256 -c SHA256SUMS
 
 ## 문제 해결
 
-### Python 3.11~3.13을 찾지 못했습니다
+### Python 3.11을 찾지 못했습니다
 
 `python3 --version`을 확인하고 위의 설치/업그레이드 절차를 따릅니다. 오래된 `.venv`가 있으면 애플리케이션 폴더 안의 `.venv`만 삭제한 뒤 다시 실행합니다.
 
