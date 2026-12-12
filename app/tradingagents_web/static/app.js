@@ -4,11 +4,13 @@
 
 const state = {
   researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [], report: null,
-  toolLabels: new Map(), turnActive: false, followupEditVersion: 0, followupSubmission: 0,
+  toolLabels: new Map(), activityItems: new Map(), turnActive: false, followupEditVersion: 0,
+  followupSubmission: 0,
   reportVersion: 0
 };
 const CANCEL_TIMEOUT_MS = 10000;
-const UNAVAILABLE_TEXT = "확인할 수 없습니다.";
+const UNAVAILABLE_TEXT = "확인되지 않음: 내용이 제공되지 않음";
+const EMPTY_SOURCES_TEXT = "출처 없음";
 const byId = (id) => document.getElementById(id);
 
 const AGENT_LABELS = {
@@ -47,6 +49,13 @@ const NOTICE_LABELS = {
   cap_time: "분석 시간 제한에 도달해 현재 자료로 마무리합니다."
 };
 
+const PLAN_STATUS_LABELS = {
+  pending: "대기", active: "수행 중", done: "완료", skipped: "건너뜀 · 완료 확인되지 않음"
+};
+const ACTIVITY_STATUS_LABELS = {
+  active: "수행 중", done: "완료", failed: "실패", capped: "제한 도달"
+};
+
 const REPORT_SECTIONS = {
   A: [
     ["key_metrics", "핵심 지표"],
@@ -71,7 +80,8 @@ const elements = {
   question: byId("question"), model: byId("model-select"), title: byId("research-title"),
   kicker: byId("workspace-kicker"), status: byId("status"), planPanel: byId("plan-panel"),
   planList: byId("plan-list"), revisionForm: byId("revision-form"), revision: byId("revision"),
-  approve: byId("approve-plan"), progressPanel: byId("progress-panel"), progressList: byId("progress-list"),
+  approve: byId("approve-plan"), progressPanel: byId("progress-panel"),
+  progressPlanList: byId("progress-plan-list"), progressList: byId("progress-list"),
   reportPanel: byId("report-panel"), reportTitle: byId("report-title"), reportBody: byId("report-body"),
   reportMetadata: byId("report-metadata"), reportEdition: byId("report-edition"),
   reportCompany: byId("report-company"), reportTicker: byId("report-ticker"),
@@ -179,9 +189,11 @@ function beginWorkspace(question, analysisType) {
   show(elements.cancel, true);
   clearError();
   elements.planList.replaceChildren();
+  elements.progressPlanList.replaceChildren();
   elements.progressList.replaceChildren();
   resetReportTemplate();
   state.toolLabels.clear();
+  state.activityItems.clear();
   stage("plan");
   window.scrollTo({top: 0, behavior: "smooth"});
 }
@@ -216,23 +228,35 @@ function handleEvent(payload) {
       setText(elements.status, event.mode === "plan" ? "계획 작성 중" : "분석 중");
       break;
     case "plan.updated":
-      renderPlan(event.steps);
+      if (state.phase === "approve") renderApprovedPlan(event.steps);
+      else renderPlan(event.steps);
       break;
     case "agent.started":
-      addProgress(agentLabel(event.agent), false);
+      updateActivity(`agent:${payload.run || event.agent || "unknown"}`, agentLabel(event.agent), "active");
       break;
     case "agent.completed":
-      markLatestProgressDone();
+      updateActivity(`agent:${payload.run || event.agent || "unknown"}`, agentLabel(event.agent), "done");
+      break;
+    case "agent.failed":
+      updateActivity(`agent:${payload.run || event.agent || "unknown"}`, agentLabel(event.agent), "failed");
+      break;
+    case "agent.capped":
+      updateActivity(`agent:${payload.run || event.agent || "unknown"}`, agentLabel(event.agent), "capped");
       break;
     case "tool.called": {
       const label = toolLabel(event);
       if (typeof event.call === "string") state.toolLabels.set(event.call, label);
-      addProgress(`${label} 시작`, false);
+      updateActivity(`tool:${event.call || "unknown"}`, label, "active");
       break;
     }
     case "tool.completed": {
       const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
-      addProgress(`${label || "자료 조회"} 완료`, true);
+      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", "done");
+      break;
+    }
+    case "tool.failed": {
+      const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
+      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", "failed");
       break;
     }
     case "notice":
@@ -258,8 +282,10 @@ function handleWebState(payload) {
     setControlsDisabled(true);
     if (payload.phase === "approve") {
       stage("run");
-      elements.progressList.replaceChildren();
+      elements.progressPlanList.replaceChildren();
+  elements.progressList.replaceChildren();
       state.toolLabels.clear();
+  state.activityItems.clear();
       resetReportTemplate();
       show(elements.reportPanel, false);
       show(elements.planPanel, false);
@@ -270,8 +296,10 @@ function handleWebState(payload) {
     } else {
       stage("plan");
       elements.planList.replaceChildren();
-      elements.progressList.replaceChildren();
+      elements.progressPlanList.replaceChildren();
+  elements.progressList.replaceChildren();
       state.toolLabels.clear();
+  state.activityItems.clear();
       resetReportTemplate();
       show(elements.reportPanel, false);
       show(elements.progressPanel, false);
@@ -286,8 +314,10 @@ function handleWebState(payload) {
   show(elements.cancel, false);
   if (payload.state === "awaiting_approval") {
     stage("plan");
-    elements.progressList.replaceChildren();
+    elements.progressPlanList.replaceChildren();
+  elements.progressList.replaceChildren();
     state.toolLabels.clear();
+  state.activityItems.clear();
     resetReportTemplate();
     show(elements.planPanel, true);
     show(elements.progressPanel, false);
@@ -300,18 +330,22 @@ function handleWebState(payload) {
     elements.revision.focus();
   } else if (payload.state === "ready_for_followup") {
     if (payload.report && typeof payload.report === "object") renderReport(payload.report, payload.sources || []);
+    if (Array.isArray(payload.plan_steps)) renderApprovedPlan(payload.plan_steps);
+    if (Array.isArray(payload.activity)) renderActivitySnapshot(payload.activity);
     stage("report");
     setPlanControls(false);
     setText(elements.status, "분석 완료");
     setText(elements.kicker, "RESEARCH COMPLETE");
     setText(elements.title, "리서치 보고서가 완성되었습니다");
     show(elements.planPanel, false);
-    show(elements.progressPanel, false);
+    show(elements.progressPanel, true);
     show(elements.reportPanel, true);
     byId("report-title").focus();
   } else if (payload.state === "cancelled" || payload.state === "error") {
-    elements.progressList.replaceChildren();
+    elements.progressPlanList.replaceChildren();
+  elements.progressList.replaceChildren();
     state.toolLabels.clear();
+  state.activityItems.clear();
     resetReportTemplate();
     show(elements.planPanel, false);
     show(elements.progressPanel, false);
@@ -334,16 +368,55 @@ function renderPlan(steps) {
   });
 }
 
+function renderApprovedPlan(steps) {
+  elements.progressPlanList.replaceChildren();
+  if (!Array.isArray(steps)) return;
+  steps.forEach((step) => {
+    const item = document.createElement("li");
+    const text = document.createElement("span");
+    const status = document.createElement("strong");
+    const code = step && typeof step.status === "string" ? step.status : "pending";
+    setText(text, step && step.text);
+    setText(status, PLAN_STATUS_LABELS[code] || "상태 확인되지 않음");
+    item.dataset.status = code;
+    item.append(text, status);
+    elements.progressPlanList.append(item);
+  });
+}
+
+function updateActivity(key, label, status) {
+  let item = state.activityItems.get(key);
+  if (!item) {
+    item = document.createElement("li");
+    state.activityItems.set(key, item);
+    elements.progressList.append(item);
+  }
+  item.replaceChildren();
+  const text = document.createElement("span");
+  const stateText = document.createElement("strong");
+  setText(text, label);
+  setText(stateText, ACTIVITY_STATUS_LABELS[status] || "상태 확인되지 않음");
+  item.dataset.status = status;
+  item.className = status;
+  item.append(text, stateText);
+}
+
+function renderActivitySnapshot(activity) {
+  if (!Array.isArray(activity)) return;
+  elements.progressList.replaceChildren();
+  state.activityItems.clear();
+  activity.forEach((item) => {
+    const event = item && item.event && typeof item.event === "object" ? item.event : {};
+    const label = item && item.kind === "agent" ? agentLabel(event.agent) : toolLabel(event);
+    updateActivity(`${item && item.kind}:${item && item.id}`, label, item && item.status);
+  });
+}
+
 function addProgress(label, done) {
   const item = document.createElement("li");
   setText(item, label);
   item.classList.toggle("done", done);
   elements.progressList.append(item);
-}
-
-function markLatestProgressDone() {
-  const item = elements.progressList.lastElementChild;
-  if (item) item.classList.add("done");
 }
 
 function reportSection(name, title, items) {
@@ -402,7 +475,8 @@ function sourceText(source) {
 
 function renderReport(report, sources) {
   resetReportTemplate();
-  const format = state.analysisType === "report" ? "A" : "C";
+  const format = report && (report.format === "A" || report.format === "C") ? report.format : null;
+  if (!format) return;
   const metadata = report && report.metadata && typeof report.metadata === "object" ? report.metadata : {};
   const sections = report && report.sections && typeof report.sections === "object" ? report.sections : {};
   const safeSources = Array.isArray(sources) ? sources : [];
@@ -430,7 +504,7 @@ function renderReport(report, sources) {
   } else {
     const item = document.createElement("li");
     item.className = "unavailable";
-    setText(item, UNAVAILABLE_TEXT);
+    setText(item, EMPTY_SOURCES_TEXT);
     elements.sourceList.append(item);
   }
   elements.pdf.disabled = state.report === null;
@@ -557,8 +631,10 @@ elements.followupForm.addEventListener("submit", async (event) => {
     if (state.reportVersion === reportVersion && state.report !== null) {
       state.turnActive = true;
       elements.planList.replaceChildren();
-      elements.progressList.replaceChildren();
+      elements.progressPlanList.replaceChildren();
+  elements.progressList.replaceChildren();
       state.toolLabels.clear();
+  state.activityItems.clear();
       resetReportTemplate();
       show(elements.reportPanel, false);
       show(elements.progressPanel, false);

@@ -151,13 +151,20 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         page.locator("#approve-plan").click()
         page.get_by_text(completion_text, exact=False).wait_for()
         assert page.locator("#report-title").text_content() == title
+        assert page.locator("#progress-panel").is_visible()
+        assert page.locator("#progress-plan-list li[data-status='done']").count() == 2
         assert page.locator("#report-body [data-section]").evaluate_all(
             "nodes => nodes.map(node => node.dataset.section)"
         ) == section_order
+        if analysis_type == "comprehensive":
+            summary = page.locator("[data-section='executive_summary']")
+            assert summary.is_visible()
+            assert summary.locator("h3").text_content() == "핵심 요약"
+            assert page.locator("#report-body [data-section]").first.get_attribute("data-section") == "executive_summary"
         report = page.locator("#report-body").text_content()
         assert "<img src=x onerror=alert(1)>" in report
         assert "<script>alert(1)</script>" in report
-        assert "확인할 수 없습니다." in report
+        assert "확인되지 않음: 내용이 제공되지 않음" in report
         assert "[1]" in report
         assert page.locator("#report-body img").count() == 0
         assert page.locator("#report-body script").count() == 0
@@ -170,12 +177,12 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         missing_subject = page.evaluate(
             "() => sourceText({n: 1, label: '자료', tool: '도구', source: '원문'})"
         )
-        assert "대상: 확인할 수 없습니다." in missing_subject
+        assert "대상: 확인되지 않음: 내용이 제공되지 않음" in missing_subject
         assert page.locator("#pdf-button").is_enabled()
         progress = page.locator("#progress-list").text_content()
         assert "종합 분석 에이전트" in progress
-        assert "가격 이력 조회 · NVDA 시작" in progress
-        assert "가격 이력 조회 · NVDA 완료" in progress
+        assert "가격 이력 조회 · NVDA" in progress
+        assert progress.count("완료") == 2
         assert "Main Research Agent" not in progress
         assert "daily price history" not in progress
         assert "Market data ready" not in progress
@@ -199,7 +206,8 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         assert page.locator("#report-body [data-section]").evaluate_all(
             "nodes => nodes.map(node => node.dataset.section)"
         ) == section_order
-        assert page.locator("#progress-list li").count() == 3
+        assert page.locator("#progress-list li").count() == 2
+        assert page.locator("#progress-plan-list li[data-status='done']").count() == 2
 
         storage = page.evaluate("() => ({local: localStorage.length, session: sessionStorage.length})")
         assert storage == {"local": 0, "session": 0}
@@ -330,7 +338,9 @@ def test_replayed_completion_renders_without_approval_start_event(live_server) -
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
         assert page.locator("#report-body [data-section]").count() == 9
         assert page.locator("#pdf-button").is_enabled()
-        assert (page.locator("#source-list").text_content() or "").count("기준일: 확인할 수 없습니다.") == 2
+        assert (page.locator("#source-list").text_content() or "").count(
+            "기준일: 확인되지 않음: 내용이 제공되지 않음"
+        ) == 2
         assert page.locator("#approve-plan").is_disabled()
         assert page.locator("#followup").is_enabled()
 
@@ -387,6 +397,49 @@ def test_replayed_completion_renders_without_approval_start_event(live_server) -
             expected_title = "분석이 중지되었습니다" if terminal_state == "cancelled" else "분석을 완료하지 못했습니다"
             assert page.locator("#research-title").text_content() == expected_title
             assert not page.locator("[data-stage='report']").evaluate("node => node.classList.contains('active')")
+        browser.close()
+
+
+def test_captured_progress_and_unavailable_states_remain_visible(live_server) -> None:
+    report = structured_report_fixture("comprehensive", "openai.gpt-5")
+    report["sections"]["executive_summary"] = [
+        {"text": "확인되지 않음: 수치 근거가 확인되지 않음", "unavailable": True}
+    ]
+    plan_steps = [
+        {"text": "완료된 단계", "status": "done"},
+        {"text": "완료를 확인하지 못한 단계", "status": "skipped", "reason": "완료 확인되지 않음"},
+    ]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.evaluate(
+            """payload => {
+              beginWorkspace("캡처 회귀", "comprehensive");
+              handleEvent({type: "web.state", state: "running", phase: "approve"});
+              handleEvent({run: "run-1", event: {type: "agent.started", agent: "main"}});
+              handleEvent({event: {type: "tool.called", call: "call-1", name: "quote", args: {symbol: "AMZN"}}});
+              handleEvent({event: {type: "tool.failed", call: "call-1", error: {message: "hidden"}}});
+              handleEvent({run: "run-1", event: {type: "agent.capped", cap: "steps"}});
+              handleEvent({event: {type: "plan.updated", steps: payload.planSteps}});
+              handleEvent({
+                type: "web.state", state: "ready_for_followup", phase: "approve",
+                report: payload.report, sources: [], plan_steps: payload.planSteps
+              });
+            }""",
+            {"report": report, "planSteps": plan_steps},
+        )
+        assert page.locator("#progress-panel").is_visible()
+        assert page.locator("#progress-plan-list li[data-status='done']").count() == 1
+        assert page.locator("#progress-plan-list li[data-status='skipped']").count() == 1
+        assert "건너뜀 · 완료 확인되지 않음" in page.locator("#progress-plan-list").text_content()
+        assert page.locator("#progress-list li.failed").count() == 1
+        assert page.locator("#progress-list li.capped").count() == 1
+        summary = page.locator("[data-section='executive_summary']")
+        assert summary.is_visible()
+        assert summary.locator("h3").text_content() == "핵심 요약"
+        assert "확인되지 않음: 수치 근거가 확인되지 않음" in summary.text_content()
+        assert page.locator("#source-list").text_content() == "출처 없음"
         browser.close()
 
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,7 +33,7 @@ def structured_report_fixture(
             "sections": {
                 "key_metrics": [
                     {"label": "검증 지표", "value": "100 [1]", "unavailable": False},
-                    {"label": "확인할 수 없습니다.", "value": "확인할 수 없습니다.", "unavailable": True},
+                    {"label": "확인되지 않음: 내용이 제공되지 않음", "value": "확인되지 않음: 내용이 제공되지 않음", "unavailable": True},
                 ],
                 "investment_thesis": [block("한국어 투자 의견입니다. <script>alert(1)</script> [1]")],
                 "upside_factors": [block("한국어 상승 요인입니다. [1]")],
@@ -53,7 +54,7 @@ def structured_report_fixture(
             "catalysts_and_risks": [block("촉매 및 위험입니다. [1]")],
             "monitoring_indicators": [
                 block("모니터링 지표입니다. [1]"),
-                {"text": "확인할 수 없습니다.", "unavailable": True},
+                {"text": "확인되지 않음: 내용이 제공되지 않음", "unavailable": True},
             ],
         },
     }
@@ -72,6 +73,11 @@ class FixtureEngine:
         self.tool_summary = "Market data ready"
         self.tool_args = {"symbol": "NVDA"}
         self.omit_approval_completion = False
+        self.omit_agent_completion = False
+        self.leave_plan_pending = False
+        self.duplicate_approval_completion = False
+        self.settle_gate: threading.Event | None = None
+        self.completion_sent = threading.Event()
 
     async def stream_turn(self, *, request_id, question, phase, analysis_type, model, session, on_event):
         self.calls.append(
@@ -177,6 +183,37 @@ class FixtureEngine:
                     current_session,
                     turn,
                     {
+                        "type": "plan.updated",
+                        "steps": [
+                            {
+                                "text": text,
+                                "status": ("active" if index == 0 else "pending")
+                                if self.leave_plan_pending
+                                else "done",
+                            }
+                            for index, text in enumerate(
+                                (
+                                    "질문 범위 분석",
+                                    "미국 시장 자료와 기업 공시 종합",
+                                )
+                            )
+                        ],
+                    },
+                )
+            )
+            if not self.omit_agent_completion:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {"type": "agent.completed", "report": "fixture analysis complete"},
+                    )
+                )
+            await on_event(
+                self._event(
+                    current_session,
+                    turn,
+                    {
                         "type": "turn.completed",
                         "answer": (
                             "기업: NVIDIA <img src=x onerror=alert(1)>\n"
@@ -204,6 +241,9 @@ class FixtureEngine:
                     },
                 )
             )
+            self.completion_sent.set()
+            if self.settle_gate is not None:
+                await asyncio.to_thread(self.settle_gate.wait)
         return current_session
 
     def _event(self, session: str, turn: str, event: dict[str, Any]) -> dict[str, Any]:

@@ -206,8 +206,9 @@ def test_pdf_renders_cited_metadata_once() -> None:
         _, blank_date_text = _pdf_text(
             build_report_pdf(blank_date, include_cover=False, include_approved_scope=False)
         )
-        assert "기준일: 확인할 수 없습니다." in blank_date_text
-        assert "대상: 확인할 수 없습니다." in blank_date_text
+        normalized_blank_date_text = blank_date_text.replace("\n", "")
+        assert f"기준일: {UNAVAILABLE_TEXT}" in normalized_blank_date_text
+        assert f"대상: {UNAVAILABLE_TEXT}" in normalized_blank_date_text
 
     nested_report = copy.deepcopy(content.report)
     nested_report["sections"]["investment_thesis"][0]["text"] = "근거 [예[e99]]"
@@ -245,6 +246,31 @@ def test_pdf_renders_cited_metadata_once() -> None:
         build_report_pdf(unsupported, include_cover=False, include_approved_scope=False)
 
 
+def test_pdf_keeps_format_c_summary_first_and_explicit_empty_states() -> None:
+    content = _content("comprehensive")
+    report = copy.deepcopy(content.report)
+    report["sections"]["executive_summary"] = [
+        {"text": "확인되지 않음: 수치 근거가 확인되지 않음", "unavailable": True}
+    ]
+    for name in report["sections"]:
+        if name != "executive_summary":
+            report["sections"][name] = [{"text": f"{name} 확인", "unavailable": False}]
+    without_sources = ReportContent(
+        question=content.question,
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=content.approved_scope,
+        revisions=content.revisions,
+        report=report,
+        sources=[],
+    )
+    _, text = _pdf_text(build_report_pdf(without_sources, include_cover=False, include_approved_scope=False))
+    assert text.index("핵심 요약") < text.index("기업과 사업 모델")
+    assert "확인되지 않음: 수치 근거가 확인되지 않음" in text
+    assert "출처 없음" in text
+
+
 def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> None:
     content = _content("report")
     report = copy.deepcopy(content.report)
@@ -271,7 +297,8 @@ def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> N
     )
     assert len(reader.pages) == 1
     assert "승인된 범위" not in text
-    assert text.count(UNAVAILABLE_TEXT) >= 7
+    assert text.count(UNAVAILABLE_TEXT) >= 6
+    assert "출처 없음" in text
 
     emoji_report = copy.deepcopy(content.report)
     emoji_report["metadata"]["company"] = "이모지 😀 기업"

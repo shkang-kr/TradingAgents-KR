@@ -6,7 +6,21 @@ import { z } from "zod";
 import { citedIds, numberCitations, type Source } from "../vendor/tradingagents/src/contracts/citations.js";
 
 export const REPORT_SCHEMA_VERSION = 1 as const;
-export const UNAVAILABLE_TEXT = "확인할 수 없습니다.";
+export const UNAVAILABLE_PREFIX = "확인되지 않음:";
+export const UNAVAILABLE_REASONS = {
+  missing: "내용이 제공되지 않음",
+  citation: "인용 형식을 확인할 수 없음",
+  quantitative: "수치 근거가 확인되지 않음",
+  empty: "유효한 내용이 제공되지 않음",
+} as const;
+export const UNAVAILABLE_TEXT = `${UNAVAILABLE_PREFIX} ${UNAVAILABLE_REASONS.missing}`;
+
+export class ReportCompositionError extends Error {
+  constructor(message = "structured report composition failed") {
+    super(message);
+    this.name = "ReportCompositionError";
+  }
+}
 
 export type AnalysisType = "report" | "comprehensive";
 export type ReportFormat = "A" | "C";
@@ -152,6 +166,14 @@ function evidenceWindowEnd(value: string, start: number, upperBound: number): nu
   return upperBound;
 }
 
+function hasResolvedTerminalEvidence(value: string, sources: readonly Source[]): boolean {
+  const groups = [...value.matchAll(new RegExp(RAW_EVIDENCE_GROUP.source, "giu"))];
+  const terminal = groups.at(-1);
+  if (!terminal || terminal.index === undefined) return false;
+  if (value.slice(terminal.index + terminal[0].length).trim() !== "") return false;
+  return hasResolvedEvidence(terminal[0], sources) === true;
+}
+
 function hasUnsupportedQuantitativeClaim(
   value: string,
   sources: readonly Source[],
@@ -162,6 +184,7 @@ function hasUnsupportedQuantitativeClaim(
     return /\p{Nd}/u.test(masked) && hasResolvedEvidence(value, sources) !== true;
   }
   const matches = [...masked.matchAll(MEASURED_QUANTITATIVE)];
+  if (matches.length && hasResolvedTerminalEvidence(value, sources)) return false;
   return matches.some((match, index) => {
     const start = (match.index ?? 0) + match[0].length;
     const upperBound = matches[index + 1]?.index ?? value.length;
@@ -170,33 +193,46 @@ function hasUnsupportedQuantitativeClaim(
   });
 }
 
+type NormalizedModelText = { text: string | null; reason: string | null };
+
+function unavailable(reason: string): string {
+  return `${UNAVAILABLE_PREFIX} ${reason}`;
+}
+
 function normalizedModelText(
   value: string | null,
   sources: readonly Source[],
   requireQuantitativeEvidence = false,
   strictNumericEvidence = false,
-): string | null {
+): NormalizedModelText {
   const trimmed = displayTrim(value);
-  if (!trimmed) return null;
-  if (hasUnfinishedEvidenceGroup(trimmed)) return null;
+  if (!trimmed) return { text: null, reason: UNAVAILABLE_REASONS.missing };
+  if (hasUnfinishedEvidenceGroup(trimmed) || /\[[^\]]*\[/u.test(trimmed)) {
+    return { text: null, reason: UNAVAILABLE_REASONS.citation };
+  }
   if (
     requireQuantitativeEvidence &&
     hasUnsupportedQuantitativeClaim(trimmed, sources, strictNumericEvidence)
-  ) return null;
-  if (/\[[^\]]*\[/u.test(trimmed)) return null;
+  ) return { text: null, reason: UNAVAILABLE_REASONS.quantitative };
   const evidenceResolved = hasResolvedEvidence(trimmed, sources);
   const hadModelNumber = MODEL_NUMBERED_CITATION_PRESENT.test(trimmed);
-  if (evidenceResolved === false || hadModelNumber) return null;
+  if (evidenceResolved === false || hadModelNumber) {
+    return { text: null, reason: UNAVAILABLE_REASONS.citation };
+  }
   const withoutModelNumbers = displayTrim(trimmed.replace(MODEL_NUMBERED_CITATION, ""));
-  if (!withoutModelNumbers) return null;
+  if (!withoutModelNumbers) return { text: null, reason: UNAVAILABLE_REASONS.empty };
   const normalized = displayTrim(numberCitations(withoutModelNumbers, sources));
-  if (!normalized || !citationGrammarIsValid(normalized)) return null;
+  if (!normalized || !citationGrammarIsValid(normalized)) {
+    return { text: null, reason: UNAVAILABLE_REASONS.citation };
+  }
   const substantive = displayTrim(normalized.replace(NUMBERED_CITATION, ""));
-  return substantive && SUBSTANTIVE_TEXT.test(substantive) ? normalized : null;
+  return substantive && SUBSTANTIVE_TEXT.test(substantive)
+    ? { text: normalized, reason: null }
+    : { text: null, reason: UNAVAILABLE_REASONS.empty };
 }
 
 function optionalMetadata(value: string | null, sources: readonly Source[]): string | null {
-  return normalizedModelText(value, sources);
+  return normalizedModelText(value, sources).text;
 }
 
 function normalizedText(
@@ -211,10 +247,10 @@ function normalizedText(
     requireQuantitativeEvidence,
     strictNumericEvidence,
   );
-  if (!normalized) {
-    return { text: UNAVAILABLE_TEXT, unavailable: true };
+  if (!normalized.text) {
+    return { text: unavailable(normalized.reason ?? UNAVAILABLE_REASONS.empty), unavailable: true };
   }
-  return { text: normalized, unavailable: false };
+  return { text: normalized.text, unavailable: false };
 }
 
 function normalizedBlocks(
@@ -311,6 +347,11 @@ export function citedSourceNumbers(report: StructuredReport): Set<number> {
   return numbers;
 }
 
+function isUnavailableText(value: string): boolean {
+  return value.startsWith(`${UNAVAILABLE_PREFIX} `) &&
+    (Object.values(UNAVAILABLE_REASONS) as string[]).includes(value.slice(UNAVAILABLE_PREFIX.length + 1));
+}
+
 function finalReportIsValid(report: StructuredReport, sources: readonly Source[]): boolean {
   const sourceNumbers = new Set(sources.map((source) => source.n));
   const sourceIds = new Set(sources.map((source) => source.id));
@@ -325,8 +366,8 @@ function finalReportIsValid(report: StructuredReport, sources: readonly Source[]
   for (const items of Object.values(report.sections)) {
     for (const item of items) {
       if ("label" in item) {
-        if (item.unavailable && item.label !== UNAVAILABLE_TEXT && item.value !== UNAVAILABLE_TEXT) return false;
-      } else if (item.unavailable && item.text !== UNAVAILABLE_TEXT) return false;
+        if (item.unavailable && !isUnavailableText(item.label) && !isUnavailableText(item.value)) return false;
+      } else if (item.unavailable && !isUnavailableText(item.text)) return false;
     }
   }
   return true;
@@ -384,11 +425,11 @@ export function normalizeModelReport(
   try {
     decoded = JSON.parse(answer);
   } catch {
-    return fallbackReport(analysisType, injected);
+    throw new ReportCompositionError("model output is not valid JSON");
   }
   const parsed = modelReportSchema.safeParse(decoded);
   if (!parsed.success || parsed.data.format !== expectedFormat(analysisType)) {
-    return fallbackReport(analysisType, injected);
+    throw new ReportCompositionError("model output does not match the selected report schema");
   }
   const input = parsed.data;
   const base = {
@@ -423,7 +464,10 @@ export function normalizeModelReport(
       },
     };
   }
-  return finalReportIsValid(report, sources) ? report : fallbackReport(analysisType, injected);
+  if (!finalReportIsValid(report, sources)) {
+    throw new ReportCompositionError("normalized report failed final validation");
+  }
+  return report;
 }
 
 const SECTION_LABELS: Record<string, string> = {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { citedIds, numberCitations } from "../vendor/tradingagents/src/contracts/citations.js";
 import { decodedCitationFields } from "../vendor/tradingagents/src/engine/engine.js";
 import { citationsOf, type EvidenceRecord } from "../vendor/tradingagents/src/tools/evidence-store.js";
@@ -18,8 +19,55 @@ import {
 } from "../src/report-contract.js";
 
 const injected = { reportDate: "2026-01-02", verifiedModel: "verified-model" };
+const ANY_UNAVAILABLE = expect.stringMatching(/^확인되지 않음: /);
+const capturedFixture = JSON.parse(readFileSync(
+  new URL("../../tests/fixtures/live-format-c-empty-report.json", import.meta.url),
+  "utf8",
+));
 
 describe("schema-v1 report contract", () => {
+  test("preserves supported captured Format C blocks and explains unavailable content", () => {
+    const report = normalizeModelReport(
+      JSON.stringify(capturedFixture.raw_report),
+      capturedFixture.analysis_type,
+      capturedFixture.sources,
+      injected,
+    );
+    expect(report.format).toBe("C");
+    expect(Object.keys(report.sections)).toEqual(capturedFixture.expected.section_order);
+    if (report.format !== "C") throw new Error("expected Format C fixture");
+    expect(report.sections.executive_summary[0]?.text).toBe(
+      `확인되지 않음: ${capturedFixture.expected.first_summary_reason}`,
+    );
+    expect(report.sections.executive_summary[0]?.unavailable).toBe(true);
+    expect(report.sections.executive_summary[1]?.text).toContain("AWS 매출은 전년 동기 대비 39% 증가");
+    expect(report.sections.executive_summary[1]?.text).toContain("[1, 2, 3]");
+    expect(report.sections.executive_summary[1]?.unavailable).toBe(false);
+    for (const items of Object.values(report.sections)) {
+      for (const item of items) {
+        const fields = "label" in item && "value" in item
+          ? [String(item.label), String(item.value)]
+          : [item.text];
+        for (const value of fields) {
+          expect(value.trim()).not.toBe("");
+          if (item.unavailable) expect(value).toStartWith(capturedFixture.expected.unavailable_prefix);
+        }
+      }
+    }
+    expect(capturedFixture.plan_transitions.map((transition: { steps: { status: string }[] }) =>
+      transition.steps.map((step) => step.status)
+    )).toEqual([
+      ["pending", "pending", "pending", "pending", "pending", "pending"],
+      ["active", "pending", "pending", "pending", "pending", "pending"],
+      ["done", "done", "done", "done", "done", "done"],
+    ]);
+    expect(capturedFixture.terminal_counts["tool.failed"]).toBe(66);
+    expect(capturedFixture.terminal_counts["agent.capped"]).toBe(1);
+    expect(capturedFixture.completion_ordering.final_plan_update_seq).toBeLessThan(
+      capturedFixture.completion_ordering.turn_completed_seq,
+    );
+  });
+
   test("builds deterministic A and C fixtures in fixed section order", () => {
     const report = deterministicReportFixture("report");
     const comprehensive = deterministicReportFixture("comprehensive");
@@ -59,13 +107,9 @@ describe("schema-v1 report contract", () => {
     expect(modelReportSchema.safeParse(withExtra).success).toBe(false);
   });
 
-  test("uses a complete unavailable payload for malformed or incomplete output", () => {
+  test("fails closed for malformed or incomplete top-level output", () => {
     for (const answer of ["not json", JSON.stringify({ schema_version: 1, format: "A" })]) {
-      const report = normalizeModelReport(answer, "report", [], injected);
-      expect(report.format).toBe("A");
-      expect(report.metadata.company).toBeNull();
-      expect(Object.keys(report.sections)).toEqual([...REPORT_SECTION_ORDER.A]);
-      expect(reportPlainText(report)).toContain(UNAVAILABLE_TEXT);
+      expect(() => normalizeModelReport(answer, "report", [], injected)).toThrow();
     }
   });
 
@@ -90,10 +134,10 @@ describe("schema-v1 report contract", () => {
     expect(report.metadata.company).toBe("<img src=x onerror=alert(1)> [1]");
     if (report.format !== "A") throw new Error("expected format A fixture");
     expect(report.sections.investment_thesis[0]?.text).toBe("<script>alert(1)</script> [1]");
-    expect(report.sections.key_metrics[0]?.value).toBe(UNAVAILABLE_TEXT);
+    expect(report.sections.key_metrics[0]?.value).toStartWith("확인되지 않음:");
     expect(report.sections.key_metrics[0]?.unavailable).toBe(true);
-    expect(report.sections.upside_factors).toEqual([{ text: UNAVAILABLE_TEXT, unavailable: true }]);
-    expect(report.sections.key_risks).toEqual([{ text: UNAVAILABLE_TEXT, unavailable: true }]);
+    expect(report.sections.upside_factors).toEqual([{ text: ANY_UNAVAILABLE, unavailable: true }]);
+    expect(report.sections.key_risks).toEqual([{ text: ANY_UNAVAILABLE, unavailable: true }]);
     expect(JSON.stringify(report)).not.toContain("e99");
   });
 
@@ -120,20 +164,20 @@ describe("schema-v1 report contract", () => {
     if (report.format !== "A") throw new Error("expected format A fixture");
     expect(report.sections.key_metrics[0]).toEqual({
       label: "검증",
-      value: UNAVAILABLE_TEXT,
+      value: ANY_UNAVAILABLE,
       unavailable: true,
     });
     expect(report.sections.key_metrics[1]).toEqual({
-      label: "인용만", value: UNAVAILABLE_TEXT, unavailable: true,
+      label: "인용만", value: ANY_UNAVAILABLE, unavailable: true,
     });
     expect(report.sections.investment_thesis).toEqual([
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
     ]);
     expect(report.sections.upside_factors[0]).toEqual({
-      text: UNAVAILABLE_TEXT,
+      text: ANY_UNAVAILABLE,
       unavailable: true,
     });
 
@@ -181,7 +225,7 @@ describe("schema-v1 report contract", () => {
     const report = normalizeModelReport(JSON.stringify(raw), "report", DETERMINISTIC_SOURCES, injected);
     if (report.format !== "A") throw new Error("expected format A fixture");
     expect(report.sections.key_metrics[0]).toEqual({
-      label: "영업이익률", value: UNAVAILABLE_TEXT, unavailable: true,
+      label: "영업이익률", value: ANY_UNAVAILABLE, unavailable: true,
     });
     expect(report.sections.key_metrics[1]).toEqual({
       label: "마진", value: "12.5% [1]", unavailable: false,
@@ -190,10 +234,10 @@ describe("schema-v1 report contract", () => {
       label: "매출", value: "1,234억 원 [1]", unavailable: false,
     });
     expect(report.sections.key_metrics[3]).toEqual({
-      label: "목표", value: UNAVAILABLE_TEXT, unavailable: true,
+      label: "목표", value: ANY_UNAVAILABLE, unavailable: true,
     });
     expect(report.sections.key_metrics[4]).toEqual({
-      label: UNAVAILABLE_TEXT, value: "증가세", unavailable: true,
+      label: ANY_UNAVAILABLE, value: "증가세", unavailable: true,
     });
     expect(report.sections.key_metrics[5]).toEqual({
       label: "FY2025 매출 [1]", value: "안정적", unavailable: false,
@@ -202,10 +246,10 @@ describe("schema-v1 report contract", () => {
       label: "1개월 수익률", value: "−17.0% [1]", unavailable: false,
     });
     expect(report.sections.key_metrics[7]).toEqual({
-      label: "현금/부채", value: UNAVAILABLE_TEXT, unavailable: true,
+      label: "현금/부채", value: ANY_UNAVAILABLE, unavailable: true,
     });
     expect(report.sections.key_metrics[8]).toEqual({
-      label: "P/E", value: UNAVAILABLE_TEXT, unavailable: true,
+      label: "P/E", value: ANY_UNAVAILABLE, unavailable: true,
     });
     expect(report.sections.key_metrics[9]).toEqual({
       label: "주당순이익", value: "500원/주 [1]", unavailable: false,
@@ -214,18 +258,18 @@ describe("schema-v1 report contract", () => {
       label: "분기 실적", value: "2025년 4분기 12.5% [1]", unavailable: false,
     });
     expect(report.sections.investment_thesis).toEqual([
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
       { text: "연결 매출은 3조 2,000억 원 [1]이다.", unavailable: false },
       { text: "매출은 12.5% 늘었다. [1]", unavailable: false },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
     ]);
-    expect(report.sections.upside_factors[0]).toEqual({ text: UNAVAILABLE_TEXT, unavailable: true });
+    expect(report.sections.upside_factors[0]).toEqual({ text: ANY_UNAVAILABLE, unavailable: true });
     expect(report.sections.key_risks[0]?.text).toBe(
       "매출은 12.5% 늘었다. [1] 영업이익은 7.2% 줄었다. [2]",
     );
@@ -263,16 +307,16 @@ describe("schema-v1 report contract", () => {
     );
     if (deepDive.format !== "C") throw new Error("expected format C fixture");
     expect(deepDive.sections.executive_summary).toEqual([
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
       { text: "연결 매출은 3조 2,000억 원 [1]이다.", unavailable: false },
       { text: "매출은 12.5% 늘었다. [1]", unavailable: false },
-      { text: UNAVAILABLE_TEXT, unavailable: true },
+      { text: ANY_UNAVAILABLE, unavailable: true },
     ]);
     expect(deepDive.sections.results_financial_condition[0]?.text).toBe(
       "매출은 12.5% 늘었다. [1] 영업이익은 7.2% 줄었다. [2]",
@@ -380,7 +424,7 @@ describe("schema-v1 report contract", () => {
       const fallback = normalizeModelReport(JSON.stringify(raw), "report", [DETERMINISTIC_SOURCE], injected);
       expect(fallback.metadata.company).toBe("NVIDIA");
       if (fallback.format !== "A") throw new Error("expected format A fixture");
-      expect(fallback.sections.investment_thesis[0]).toEqual({ text: UNAVAILABLE_TEXT, unavailable: true });
+      expect(fallback.sections.investment_thesis[0]).toEqual({ text: ANY_UNAVAILABLE, unavailable: true });
     }
     raw.sections.investment_thesis = [{ text: "[Scope3] [FY2024, FY2025] 매출 [e1]" }];
     const prose = normalizeModelReport(JSON.stringify(raw), "report", [DETERMINISTIC_SOURCE], injected);
@@ -398,19 +442,18 @@ describe("schema-v1 report contract", () => {
         rejected: [{ text: "거부된 근거 [e1]" }],
       },
     };
-    const fallback = normalizeModelReport(JSON.stringify(raw), "report", [DETERMINISTIC_SOURCE], injected);
-    expect([...citedSourceNumbers(fallback)]).toEqual([]);
+    expect(() => normalizeModelReport(
+      JSON.stringify(raw), "report", [DETERMINISTIC_SOURCE], injected,
+    )).toThrow();
   });
 
-  test("falls back when the payload format does not match the selected analysis type", () => {
+  test("fails closed when the payload format does not match the selected analysis type", () => {
     const comprehensive = deterministicReportFixture("comprehensive");
-    const result = normalizeModelReport(
+    expect(() => normalizeModelReport(
       JSON.stringify(comprehensive),
       "report",
       [DETERMINISTIC_SOURCE],
       injected,
-    );
-    expect(result.format).toBe("A");
-    expect(result.metadata.company).toBeNull();
+    )).toThrow();
   });
 });

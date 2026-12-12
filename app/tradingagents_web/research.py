@@ -67,7 +67,9 @@ class Research:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_accessed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     plan: list[str] = field(default_factory=list)
+    plan_steps: list[dict[str, str]] = field(default_factory=list)
     approved_plan: list[str] = field(default_factory=list)
+    activity: dict[str, dict[str, Any]] = field(default_factory=dict)
     revisions: list[str] = field(default_factory=list)
     answer: str | None = None
     report: dict[str, Any] | None = None
@@ -148,6 +150,7 @@ class ResearchManager:
         if research.state != "awaiting_approval":
             raise ResearchStateError("plan is not awaiting approval")
         research.approved_plan = list(research.plan)
+        research.activity = {}
         await self._start(research, question=research.question, phase="approve", next_state="ready_for_followup")
 
     async def follow_up(self, research: Research, question: str) -> None:
@@ -155,7 +158,9 @@ class ResearchManager:
             raise ResearchStateError("report is not ready for a follow-up")
         research.question = question
         research.plan = []
+        research.plan_steps = []
         research.approved_plan = []
+        research.activity = {}
         research.revisions = []
         research.answer = None
         research.report = None
@@ -183,15 +188,57 @@ class ResearchManager:
 
     async def _run(self, research: Research, *, question: str, phase: str, next_state: str) -> None:
         failed = False
+        held_completion: dict[str, Any] | None = None
+        held_report: dict[str, Any] | None = None
+        held_sources: list[dict[str, Any]] = []
+        held_answer: str | None = None
+        open_tools: set[str] = set()
+        open_agents: set[str] = set()
 
         async def on_event(envelope: dict[str, Any]) -> None:
-            nonlocal failed
+            nonlocal failed, held_completion, held_report, held_sources, held_answer
             envelope = _utf8_safe(envelope)
             event = envelope["event"]
             event_type = event["type"]
             if event_type == "plan.updated":
-                research.plan = [step["text"] for step in event["steps"]]
+                research.plan_steps = [dict(step) for step in event["steps"]]
+                research.plan = [step["text"] for step in research.plan_steps]
+            elif event_type == "agent.started":
+                activity_id = str(envelope.get("run") or f"agent:{event.get('agent', 'unknown')}")
+                open_agents.add(activity_id)
+                research.activity[f"agent:{activity_id}"] = {
+                    "kind": "agent", "id": activity_id, "status": "active", "event": dict(event)
+                }
+            elif event_type in {"agent.completed", "agent.failed", "agent.capped"}:
+                activity_id = str(
+                    envelope.get("run")
+                    or (next(iter(open_agents)) if len(open_agents) == 1 else f"agent:{event.get('agent', 'unknown')}")
+                )
+                open_agents.discard(activity_id)
+                status = {"agent.completed": "done", "agent.failed": "failed", "agent.capped": "capped"}[event_type]
+                previous_event = research.activity.get(f"agent:{activity_id}", {}).get("event", {})
+                research.activity[f"agent:{activity_id}"] = {
+                    "kind": "agent", "id": activity_id, "status": status,
+                    "event": {**previous_event, **event},
+                }
+            elif event_type == "tool.called" and isinstance(event.get("call"), str):
+                call = event["call"]
+                open_tools.add(call)
+                research.activity[f"tool:{call}"] = {
+                    "kind": "tool", "id": call, "status": "active", "event": dict(event)
+                }
+            elif event_type in {"tool.completed", "tool.failed"} and isinstance(event.get("call"), str):
+                call = event["call"]
+                open_tools.discard(call)
+                previous_event = research.activity.get(f"tool:{call}", {}).get("event", {})
+                research.activity[f"tool:{call}"] = {
+                    "kind": "tool", "id": call,
+                    "status": "done" if event_type == "tool.completed" else "failed",
+                    "event": {**previous_event, **event},
+                }
             elif event_type == "turn.completed" and phase == "approve":
+                if held_completion is not None:
+                    raise BridgeError("승인된 분석 완료 이벤트가 중복되었습니다")
                 sources = list(event.get("sources", []))
                 selected_model = research.model.get("model")
                 try:
@@ -203,9 +250,11 @@ class ResearchManager:
                     )
                 except ReportContractError as error:
                     raise BridgeError("구조화 보고서가 올바르지 않습니다") from error
-                research.answer = event["answer"]
-                research.report = report
-                research.sources = sources
+                held_completion = envelope
+                held_answer = event["answer"]
+                held_report = report
+                held_sources = sources
+                return
             failed = failed or event_type in {"turn.failed", "turn.cancelled"}
             if event_type in {"turn.failed", "agent.failed", "tool.failed", "compaction.failed"}:
                 original = envelope["event"]
@@ -234,8 +283,28 @@ class ResearchManager:
                 on_event=on_event,
             )
             research.engine_session = session
-            if phase == "approve" and research.report is None:
-                raise BridgeError("승인된 분석에 구조화 보고서가 없습니다")
+            if phase == "approve":
+                if held_completion is None or held_report is None or held_answer is None:
+                    raise BridgeError("승인된 분석에 구조화 보고서가 없습니다")
+                if open_tools or open_agents:
+                    raise BridgeError("분석 활동이 완료되지 않았습니다")
+                research.plan_steps = [
+                    {
+                        **step,
+                        **(
+                            {"status": "skipped", "reason": "완료 확인되지 않음"}
+                            if step.get("status") in {"pending", "active"}
+                            else {}
+                        ),
+                    }
+                    for step in research.plan_steps
+                ]
+                if any(step.get("status") not in {"done", "skipped"} for step in research.plan_steps):
+                    raise BridgeError("조사 계획 상태가 완료되지 않았습니다")
+                research.answer = held_answer
+                research.report = held_report
+                research.sources = held_sources
+                await research.publish(held_completion)
             research.state = "error" if failed else next_state
             await research.publish(self._state_event(research))
         except asyncio.CancelledError:
@@ -243,6 +312,9 @@ class ResearchManager:
             await research.publish({"type": "web.state", "state": "cancelled", "phase": phase})
         except BridgeError:
             research.state = "error"
+            research.report = None
+            research.sources = []
+            research.answer = None
             await research.publish(
                 {
                     "type": "web.error",
@@ -268,6 +340,10 @@ class ResearchManager:
 
     def _state_event(self, research: Research) -> dict[str, Any]:
         event: dict[str, Any] = {"type": "web.state", "state": research.state, "phase": research.phase}
+        if research.plan_steps:
+            event["plan_steps"] = [dict(step) for step in research.plan_steps]
+        if research.activity:
+            event["activity"] = [dict(item) for item in research.activity.values()]
         if research.state == "awaiting_approval":
             event["plan"] = list(research.plan)
         elif research.state == "ready_for_followup" and research.report is not None:

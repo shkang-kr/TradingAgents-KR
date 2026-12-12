@@ -225,7 +225,7 @@ def build_report_pdf(
             for index, step in enumerate(content.approved_scope, 1):
                 story.append(_paragraph(f"{index}. {_display(step)}", body))
         else:
-            story.append(_paragraph(UNAVAILABLE_TEXT, body))
+            story.append(_paragraph("승인된 조사 범위 없음", body))
         if content.revisions:
             story.append(_paragraph("반영한 범위 수정", heading))
             for index, revision in enumerate(content.revisions, 1):
@@ -259,7 +259,7 @@ def build_report_pdf(
         for source in content.sources:
             report_story.append(_paragraph(_source_text(source), source_style))
     else:
-        report_story.append(_paragraph(UNAVAILABLE_TEXT, source_style))
+        report_story.append(_paragraph("출처 없음", source_style))
 
     if report["format"] == "A":
         story.append(KeepInFrame(180 * mm, 265 * mm, report_story, mode="shrink"))

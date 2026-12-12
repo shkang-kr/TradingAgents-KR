@@ -16,7 +16,7 @@ const TS = "2026-01-02T15:04:05.000Z";
 const SESSION = "019b7e8a-1234-7abc-8def-123456789abc";
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0 };
 
-type WebEvent = Event & { report?: StructuredReport };
+type WebEvent = Event | (Extract<Event, { type: "turn.completed" }> & { report?: StructuredReport });
 type WebEventEnvelope = Omit<EventEnvelope, "event"> & { event: WebEvent };
 
 function envelopes(turn: string, events: WebEvent[]): WebEventEnvelope[] {
@@ -45,6 +45,13 @@ export function selfTestTurnEvents(
     const report = deterministicReportFixture(outputIntent, verifiedModel, fixtureTurn);
     return envelopes("t3", [
       { type: "turn.started", question: message("app.runPlan"), mode: "auto" },
+      {
+        type: "plan.updated",
+        steps: [
+          { text: "시장과 기업 자료 수집", status: "active" },
+          { text: "투자 논점 종합", status: "pending" },
+        ],
+      },
       {
         type: "agent.started",
         agent: "main",
@@ -86,6 +93,14 @@ export function selfTestTurnEvents(
         evidence: filing.id,
         asOf: filing.asOf,
       },
+      {
+        type: "plan.updated",
+        steps: [
+          { text: "시장과 기업 자료 수집", status: "done" },
+          { text: "투자 논점 종합", status: "done" },
+        ],
+      },
+      { type: "agent.completed", report: "검증용 종합 분석 완료" },
       {
         type: "turn.completed",
         answer: reportPlainText(report),

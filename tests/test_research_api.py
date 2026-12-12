@@ -5,6 +5,7 @@ import asyncio
 import copy
 import io
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -173,6 +174,49 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         assert "[1] 자료: NVDA <script>alert(1)</script>" in pdf_text
 
 
+def test_approval_completion_waits_for_engine_settlement(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.settle_gate = threading.Event()
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        research = client.app.state.research_manager.researches[research_id]
+        cursor = research.events[-1].id
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        try:
+            assert engine.completion_sent.wait(timeout=2)
+            assert research.state == "running"
+            assert research.active is True
+            assert research.report is None
+            unsettled = stream_payloads(client, research_id, after=cursor)
+            assert not any(item.get("event", {}).get("type") == "turn.completed" for item in unsettled)
+            assert not any(item.get("state") == "ready_for_followup" for item in unsettled)
+        finally:
+            engine.settle_gate.set()
+
+        wait_for_state(client, research_id, "ready_for_followup")
+        settled = stream_payloads(client, research_id, after=cursor)
+        completions = [item for item in settled if item.get("event", {}).get("type") == "turn.completed"]
+        assert len(completions) == 1
+        assert settled[-1]["state"] == "ready_for_followup"
+        assert all(step["status"] in {"done", "skipped"} for step in settled[-1]["plan_steps"])
+
+
+def test_unsettled_plan_steps_are_explicitly_skipped(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.leave_plan_pending = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "ready_for_followup")
+        final = stream_payloads(client, research_id)[-1]
+        assert [step["status"] for step in final["plan_steps"]] == ["skipped", "skipped"]
+        assert all(step["reason"] == "완료 확인되지 않음" for step in final["plan_steps"])
+
+
 def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path) -> None:
     engine = FixtureEngine()
     with configured_client(monkeypatch, tmp_path, engine) as client:
@@ -266,6 +310,24 @@ def test_approval_without_structured_completion_ends_in_error(monkeypatch, tmp_p
         events = stream_payloads(client, research_id)
         assert any(event.get("type") == "web.error" for event in events)
         assert not any(event.get("state") == "ready_for_followup" for event in events)
+
+
+def test_dangling_agent_activity_blocks_report_readiness(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.omit_agent_completion = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        research = client.app.state.research_manager.researches[research_id]
+        cursor = research.events[-1].id
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "error")
+        assert research.report is None
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        events = stream_payloads(client, research_id, after=cursor)
+        assert not any(item.get("event", {}).get("type") == "turn.completed" for item in events)
+        assert not any(item.get("state") == "ready_for_followup" for item in events)
 
 
 def test_progress_events_replace_lone_surrogates_and_replay_valid_unicode(monkeypatch, tmp_path: Path) -> None:

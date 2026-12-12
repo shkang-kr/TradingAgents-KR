@@ -31,7 +31,7 @@ export function outputIntentGuidance(intent: OutputIntent): string {
     "In plan mode, write the proposed or revised plan as normal Korean prose and do not emit JSON.",
     "When executing an approved plan, the final answer must be exactly one JSON object matching this schema, with no Markdown fence, preamble, trailing text, extra keys, or reordered top-level keys:",
     schema,
-    "Every content value is plain text, never HTML or Markdown. Put evidence ids in the plain text immediately after the claims they support, such as [e7]. Use null or an empty array when information is unavailable; never invent a value. The application injects the report date and verified model, so do not add them to metadata.",
+    "Every content value is plain text, never HTML or Markdown. Put evidence ids immediately after every quantitative sentence they support, such as [e7]; do not defer one citation group across multiple quantitative sentences. Use null or an empty array when information is unavailable; never invent a value. The application injects the report date and verified model, so do not add them to metadata.",
   ].join(" ");
 }
 
@@ -101,7 +101,7 @@ export function modeGuidance(mode: Mode): string {
     "So answer a change with the revised plan, its steps shown again with update_plan, all of them pending, and wait for their reply again.",
     "A reply that asks for something else is a new request, and gets a plan of its own.",
     "Only an approval starts the research: a reply that accepts the plan as it stands, such as 'go ahead'.",
-    "Then carry out the plan, and update_plan shows them its steps as they finish.",
+    "Then carry out the plan. Use update_plan as each step becomes active and terminal; mark intentionally unavailable work skipped and state the reason instead of leaving it pending.",
   ].join(" ");
 }
 

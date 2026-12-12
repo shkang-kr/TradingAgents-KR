@@ -11,7 +11,16 @@ from datetime import date
 from typing import Any
 
 REPORT_SCHEMA_VERSION = 1
-UNAVAILABLE_TEXT = "확인할 수 없습니다."
+UNAVAILABLE_PREFIX = "확인되지 않음:"
+UNAVAILABLE_REASONS = frozenset(
+    {
+        "내용이 제공되지 않음",
+        "인용 형식을 확인할 수 없음",
+        "수치 근거가 확인되지 않음",
+        "유효한 내용이 제공되지 않음",
+    }
+)
+UNAVAILABLE_TEXT = f"{UNAVAILABLE_PREFIX} 내용이 제공되지 않음"
 REPORT_SECTION_ORDER = {
     "A": (
         "key_metrics",
@@ -38,6 +47,7 @@ _NUMERIC_CITATION_SHAPE = re.compile(r"[\d,.;/·~〜～\-\u2013\u2014\s\uFEFF]+"
 _DECIMAL = re.compile(r"\d")
 _EVIDENCE_HINT = re.compile(r"(?:^|[^\w])[eE]\d+(?=$|[^\w])")
 _LEADING_FINAL_CITATION = re.compile(r"^\s*(\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\])")
+_TERMINAL_CITATION = re.compile(r"\[([0-9]+(?:,[ \t\r\n]*[0-9]+)*)\]\s*$")
 _QUANTITATIVE = re.compile(
     r"(?:\d[\d,.]*\s*(?:조|억)(?:\s*\d[\d,.]*\s*(?:조|억))*\s*원?|"
     r"\d[\d,.]*\s*(?:%|퍼센트|×|[xX]|달러|원|배|bps|큐비트)|[$€₩]\s*\d)",
@@ -168,13 +178,19 @@ def validate_structured_report(
     return copy.deepcopy(value)
 
 
+def _is_unavailable_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value.startswith(f"{UNAVAILABLE_PREFIX} "):
+        return False
+    return value[len(UNAVAILABLE_PREFIX) + 1 :] in UNAVAILABLE_REASONS
+
+
 def _validate_block(value: Any) -> None:
     if not isinstance(value, dict) or set(value) != {"text", "unavailable"}:
         raise ReportContractError("보고서 항목이 올바르지 않습니다")
     _validate_display_text(value["text"])
     if not isinstance(value["unavailable"], bool):
         raise ReportContractError("보고서 항목 상태가 올바르지 않습니다")
-    if value["unavailable"] and value["text"] != UNAVAILABLE_TEXT:
+    if value["unavailable"] and not _is_unavailable_text(value["text"]):
         raise ReportContractError("확인 불가 항목이 올바르지 않습니다")
 
 
@@ -185,7 +201,9 @@ def _validate_metric(value: Any) -> None:
     _validate_display_text(value["value"])
     if not isinstance(value["unavailable"], bool):
         raise ReportContractError("핵심 지표 상태가 올바르지 않습니다")
-    if value["unavailable"] and UNAVAILABLE_TEXT not in {value["label"], value["value"]}:
+    if value["unavailable"] and not any(
+        _is_unavailable_text(text) for text in (value["label"], value["value"])
+    ):
         raise ReportContractError("확인 불가 핵심 지표가 올바르지 않습니다")
 
 
@@ -238,6 +256,11 @@ def _validate_text_quantitative_evidence(
             raise ReportContractError("수치 항목의 출처를 확인할 수 없습니다")
         return
     matches = list(_QUANTITATIVE.finditer(masked))
+    terminal = _TERMINAL_CITATION.search(text)
+    if matches and terminal:
+        cited = {int(number.strip()) for number in terminal.group(1).split(",")}
+        if cited and cited.issubset(source_numbers):
+            return
     for index, match in enumerate(matches):
         upper_bound = matches[index + 1].start() if index + 1 < len(matches) else len(text)
         end = _evidence_window_end(text, match.end(), upper_bound)
@@ -255,6 +278,8 @@ def _validate_quantitative_evidence(value: dict[str, Any], source_numbers: set[i
     report_format = value["format"]
     for section_name, items in value["sections"].items():
         for item in items:
+            if item.get("unavailable") is True:
+                continue
             if report_format == "A" and section_name == "key_metrics":
                 _validate_text_quantitative_evidence(item["label"], source_numbers, strict_numeric=False)
                 _validate_text_quantitative_evidence(item["value"], source_numbers, strict_numeric=True)
