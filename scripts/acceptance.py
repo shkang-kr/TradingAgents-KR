@@ -334,6 +334,8 @@ def assert_adjudication_dashboard(page: Page, case: dict[str, Any], turn: str) -
 
     turn_label = "후속" if turn == "followup" else "초기"
     accepted = [item.replace("후속", turn_label, 1) for item in case["accepted_dashboard"]]
+    if turn == "initial":
+        accepted = [item.replace("e3", "e1").replace("e4", "e2") for item in accepted]
     expected_items = (
         ["시장 자료 수집", "공시와 재무 검토", "가치 평가", "보고서 구성"],
         ["시장 자료 수집", "공시와 재무 검토", "보고서 구성"],
