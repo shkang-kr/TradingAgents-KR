@@ -16,6 +16,7 @@ def structured_report_fixture(
     analysis_type: str,
     model: str,
     report_date: str = "2026-01-02",
+    plan_texts: list[str] | None = None,
 ) -> dict[str, Any]:
     metadata = {
         "company": "NVIDIA <img src=x onerror=alert(1)>",
@@ -23,9 +24,10 @@ def structured_report_fixture(
         "report_date": report_date,
         "verified_model": model,
     }
+    plan_texts = plan_texts or ["질문 범위 분석", "미국 시장 자료와 기업 공시 종합"]
     approved_plan = [
-        {"id": "plan-step-1", "text": "질문 범위 분석"},
-        {"id": "plan-step-2", "text": "미국 시장 자료와 기업 공시 종합"},
+        {"id": f"plan-step-{index}", "text": text}
+        for index, text in enumerate(plan_texts, 1)
     ]
     def outcome(step: dict[str, str]) -> dict[str, Any]:
         return {
@@ -51,27 +53,37 @@ def structured_report_fixture(
             "reason": (
                 "근거와 인용 형식을 확인했습니다."
                 if disposition == "accepted"
-                else "내용이 제공되지 않아 확인할 수 없습니다."
+                else (
+                    "수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다."
+                    if disposition == "rejected"
+                    else "내용이 제공되지 않아 확인할 수 없습니다."
+                )
             ),
             "actor": "계약 검증기",
             "stage": "근거 및 인용 평가",
             "source_ids": ["e1"] if disposition == "accepted" else [],
-            "plan_step": "미국 시장 자료와 기업 공시 종합",
-            "plan_step_id": "plan-step-2",
+            "plan_step": approved_plan[min(1, len(approved_plan) - 1)]["text"],
+            "plan_step_id": approved_plan[min(1, len(approved_plan) - 1)]["id"],
             "unavailable": unavailable,
         }
-    def block(text: str) -> dict[str, Any]:
-        return {"text": text, **common(text)}
-    def unavailable_block() -> dict[str, Any]:
-        return {"text": "확인되지 않음: 내용이 제공되지 않아 확인할 수 없습니다.", **common(None, "unverified")}
+    def block(text: str, disposition: str = "accepted") -> dict[str, Any]:
+        display = text if disposition != "unverified" else "확인되지 않음: 근거를 확보하지 못했습니다."
+        return {"text": display, **common(text, disposition)}
+    def unavailable_block(original: str) -> dict[str, Any]:
+        return {
+            "text": "확인되지 않음: 근거를 확보하지 못했습니다.",
+            **common(original, "unverified"),
+        }
+    summary_text = "검증된 시장 자료와 공시에 따르면 성장성과 위험을 함께 살펴야 합니다. [1]"
+    one_line_summary = {"text": summary_text, **common(summary_text)}
 
     if analysis_type == "report":
         metric_text = "검증 지표: 100 [1]"
-        unavailable_text = "확인되지 않음: 내용이 제공되지 않아 확인할 수 없습니다."
         return {
             "schema_version": 2,
             "format": "A",
             "metadata": metadata,
+            "one_line_summary": one_line_summary,
             "plan_execution": plan_execution,
             "sections": {
                 "key_metrics": [
@@ -82,35 +94,32 @@ def structured_report_fixture(
                         "original_label": "검증 지표",
                         "original_value": "100 [1]",
                         **common(metric_text),
-                    },
-                    {
-                        "label": unavailable_text,
-                        "value": unavailable_text,
-                        "original_text": None,
-                        "original_label": None,
-                        "original_value": None,
-                        **common(None, "unverified"),
-                    },
+                    }
                 ],
                 "investment_thesis": [block("한국어 투자 의견입니다. <script>alert(1)</script> [1]")],
-                "upside_factors": [block("한국어 상승 요인입니다. [1]")],
-                "key_risks": [block("한국어 핵심 위험입니다. [1]")],
+                "upside_factors": [block("매출은 900% 증가했습니다.", "rejected")],
+                "key_risks": [unavailable_block("공식 전망 자료를 확보하지 못했습니다.")],
             },
         }
     return {
         "schema_version": 2,
         "format": "C",
         "metadata": metadata,
+        "one_line_summary": one_line_summary,
         "plan_execution": plan_execution,
         "sections": {
-            "executive_summary": [block("한국어 종합 분석 요약입니다. <script>alert(1)</script> [1]")],
+            "executive_summary": [
+                block("한국어 종합 분석 요약입니다. <script>alert(1)</script> [1]"),
+                block("영업이익은 900% 증가했습니다.", "rejected"),
+                unavailable_block("경쟁사 전망은 추가 자료가 필요합니다."),
+            ],
             "company_business_model": [block("기업 및 비즈니스 모델입니다. [1]")],
             "industry_competition": [block("산업 및 경쟁 분석입니다. [1]")],
             "results_financial_condition": [block("실적 및 재무 상태입니다. [1]")],
-            "valuation": [block("가치 평가입니다. [1]")],
+            "valuation": [unavailable_block("가치 평가 근거를 확보하지 못했습니다.")],
             "price_technical_analysis": [block("주가 및 기술적 분석입니다. [1]")],
             "catalysts_and_risks": [block("촉매 및 위험입니다. [1]")],
-            "monitoring_indicators": [block("모니터링 지표입니다. [1]"), unavailable_block()],
+            "monitoring_indicators": [block("모니터링 지표입니다. [1]")],
         },
     }
 
@@ -131,11 +140,13 @@ class FixtureEngine:
         self.omit_agent_completion = False
         self.omit_tool_completion = False
         self.leave_plan_pending = False
+        self.mixed_plan_outcomes = False
         self.duplicate_approval_completion = False
         self.fail_after_approval_completion = False
         self.live_failure_fixture: dict[str, Any] | None = None
         self.settle_gate: threading.Event | None = None
         self.completion_sent = threading.Event()
+        self.last_plan_steps: list[dict[str, str]] = []
 
     async def stream_turn(self, *, request_id, question, phase, analysis_type, model, session, on_event):
         self.calls.append(
@@ -164,11 +175,22 @@ class FixtureEngine:
             prefix = "수정된 범위" if phase == "revise" else "질문 범위"
             if self.live_failure_fixture is not None and phase == "plan":
                 plan_steps = copy.deepcopy(self.live_failure_fixture["plan_transitions"][0]["steps"])
+            elif self.mixed_plan_outcomes:
+                plan_steps = [
+                    {"text": text, "status": "pending"}
+                    for text in (
+                        "시장 자료 수집",
+                        "공시와 재무 검토",
+                        "가치 평가",
+                        "보고서 구성",
+                    )
+                ]
             else:
                 plan_steps = [
                     {"text": f"{prefix}: {question}", "status": "pending"},
                     {"text": "미국 시장 자료와 기업 공시 종합", "status": "pending"},
                 ]
+            self.last_plan_steps = copy.deepcopy(plan_steps)
             await on_event(
                 self._event(
                     current_session,
@@ -198,7 +220,12 @@ class FixtureEngine:
             report_date = self.report_dates[min(self.approval_count, len(self.report_dates) - 1)]
             self.approval_count += 1
             if live_fixture is None:
-                report = structured_report_fixture(analysis_type, model["model"], report_date)
+                report = structured_report_fixture(
+                    analysis_type,
+                    model["model"],
+                    report_date,
+                    [step["text"] for step in self.last_plan_steps],
+                )
                 sources = [
                     {
                         "n": 1,
@@ -239,6 +266,20 @@ class FixtureEngine:
                         },
                     )
                 )
+            elif self.mixed_plan_outcomes:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "plan.updated",
+                            "steps": [
+                                {**step, "status": "active" if index == 0 else "pending"}
+                                for index, step in enumerate(self.last_plan_steps)
+                            ],
+                        },
+                    )
+                )
             await on_event(
                 self._event(
                     current_session,
@@ -260,7 +301,7 @@ class FixtureEngine:
                         "call": "call-1",
                         "error": {"kind": "fixture", "message": "captured tool failure"},
                     }
-                    if live_fixture is not None
+                    if live_fixture is not None or self.mixed_plan_outcomes
                     else {
                         "type": "tool.completed",
                         "call": "call-1",
@@ -271,7 +312,44 @@ class FixtureEngine:
                     }
                 )
                 await on_event(self._event(current_session, turn, tool_event))
-            if live_fixture is None:
+            if self.mixed_plan_outcomes:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "plan.updated",
+                            "steps": [
+                                {
+                                    **step,
+                                    "status": "done" if index == 0 else ("active" if index == 1 else "pending"),
+                                }
+                                for index, step in enumerate(self.last_plan_steps)
+                            ],
+                        },
+                    )
+                )
+                await on_event(
+                    self._event(current_session, turn, {"type": "agent.capped", "cap": "steps"})
+                )
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "plan.updated",
+                            "steps": [
+                                {
+                                    **step,
+                                    "status": "skipped" if index == 2 else "done",
+                                    **({"reason": "자료를 확보하지 못해 건너뛰었습니다."} if index == 2 else {}),
+                                }
+                                for index, step in enumerate(self.last_plan_steps)
+                            ],
+                        },
+                    )
+                )
+            elif live_fixture is None:
                 await on_event(
                     self._event(
                         current_session,
@@ -286,10 +364,7 @@ class FixtureEngine:
                                     else "done",
                                 }
                                 for index, text in enumerate(
-                                    (
-                                        "질문 범위 분석",
-                                        "미국 시장 자료와 기업 공시 종합",
-                                    )
+                                    step["text"] for step in self.last_plan_steps
                                 )
                             ],
                         },

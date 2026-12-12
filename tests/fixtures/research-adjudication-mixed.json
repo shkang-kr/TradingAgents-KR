@@ -57,6 +57,7 @@
       "schema_version": 2,
       "format": "A",
       "metadata": {"company": "NVIDIA [e2]", "ticker": "NVDA"},
+      "one_line_summary": {"text": "검증된 시장 자료와 공시에 따르면 투자 판단에는 성장성과 위험을 함께 봐야 합니다. [e1, e2]", "plan_step": "보고서 구성"},
       "sections": {
         "key_metrics": [
           {"label": "검증 주가", "value": "100달러 [e1]", "plan_step": "시장 자료 수집"}
@@ -76,6 +77,7 @@
       "schema_version": 2,
       "format": "C",
       "metadata": {"company": "NVIDIA [e2]", "ticker": "NVDA"},
+      "one_line_summary": {"text": "검증된 시장 자료와 공시에 따르면 투자 판단에는 성장성과 위험을 함께 봐야 합니다. [e1, e2]", "plan_step": "보고서 구성"},
       "sections": {
         "executive_summary": [
           {"text": "검증된 종합 요약입니다. [e1, e2]", "plan_step": "보고서 구성"},
@@ -93,8 +95,8 @@
     }
   },
   "expected": {
-    "disposition_counts_A": {"accepted": 2, "rejected": 1, "unverified": 1},
-    "disposition_counts_C": {"accepted": 7, "rejected": 1, "unverified": 2},
+    "disposition_counts_A": {"accepted": 3, "rejected": 1, "unverified": 1},
+    "disposition_counts_C": {"accepted": 8, "rejected": 1, "unverified": 2},
     "plan_counts": {"approved_plan": 4, "completed_steps": 3, "failed_steps": 1, "capped_steps": 1, "skipped_steps": 1},
     "rejected_original": "매출은 900% 증가했습니다.",
     "unverified_original": "공식 전망 자료를 확보하지 못했습니다."

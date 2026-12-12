@@ -12,12 +12,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import tradingagents_web.pdf as pdf_module
 from fake_engine import FixtureEngine, structured_report_fixture
 from fastapi.testclient import TestClient
 from live_failure_fixture import live_failure_fixture
 from pypdf import PdfReader
+from reportlab.lib.styles import ParagraphStyle
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
-from tradingagents_web.pdf import ReportContent, build_report_pdf
+from tradingagents_web.pdf import ReportContent, _rejected_paragraph, build_report_pdf
 from tradingagents_web.private_file import write_private_json
 from tradingagents_web.report_contract import UNAVAILABLE_TEXT
 
@@ -121,6 +123,11 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
         )
         _wait(client, research_id, "awaiting_approval")
         client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        _wait(client, research_id, "adjudication_ready")
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        assert client.post(
+            f"/api/research/{research_id}/generate-report", headers=HEADERS
+        ).status_code == 200
         _wait(client, research_id, "ready_for_followup")
 
         before = {path.relative_to(tmp_path) for path in tmp_path.rglob("*")}
@@ -150,6 +157,7 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
         "가격 및 기술적 분석",
         "촉매와 위험",
         "모니터링 지표",
+        "확인되지 않은 항목",
         "Sources",
     ]
     assert [text.index(label) for label in expected] == sorted(text.index(label) for label in expected)
@@ -164,12 +172,29 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     assert any("Bold" in name for name in font_names)
 
 
-def test_format_a_body_is_one_page_and_uses_fixed_order_with_matching_citations() -> None:
+def test_format_a_body_is_one_page_and_uses_fixed_order_with_matching_citations(monkeypatch) -> None:
+    captured_styles: list[tuple[str, str]] = []
+    original_paragraph = pdf_module._paragraph
+
+    def capture_paragraph(text, style):
+        captured_styles.append((text, style.fontName))
+        return original_paragraph(text, style)
+
+    monkeypatch.setattr(pdf_module, "_paragraph", capture_paragraph)
     reader, text = _pdf_text(build_report_pdf(_content("report"), include_cover=False, include_approved_scope=False))
     assert len(reader.pages) == 1
-    expected = ["핵심 지표", "투자 논지", "상승 요인", "핵심 위험", "Sources"]
+    expected = ["핵심 요약", "핵심 지표", "투자 논지", "상승 요인", "핵심 위험", "확인되지 않은 항목", "Sources"]
     assert [text.index(label) for label in expected] == sorted(text.index(label) for label in expected)
+    summary_text = "검증된 시장 자료와 공시에 따르면 성장성과 위험을 함께 살펴야 합니다. [1]"
+    assert text.index(summary_text) < text.index("핵심 지표")
+    assert (summary_text, pdf_module.BOLD_FONT) in captured_styles
     assert "한국어 투자 의견입니다. <script>alert(1)</script> [1]" in text
+    assert "매출은 900% 증가했습니다." in text
+    assert "거부 사유:" in text
+    assert "계약 검증기 / 근거 및 인용 평가" in text
+    assert "공식 전망 자료를 확보하지 못했습니다." in text
+    strike = _rejected_paragraph("거부된 원문", ParagraphStyle("StrikeEvidence"))
+    assert any(fragment.strike == 1 and fragment.text == "거부된 원문" for fragment in strike.frags)
     assert "[1] 자료: NVDA <script>alert(1)</script>" in text
     assert "javascript:alert(1)" in text
 
@@ -228,12 +253,9 @@ def test_pdf_renders_cited_metadata_once() -> None:
         build_report_pdf(nested, include_cover=False, include_approved_scope=False)
 
     unsupported_report = copy.deepcopy(content.report)
-    unsupported_report["sections"] = {
-        "key_metrics": [{"label": "영업이익 800% 증가", "value": "증가세", "unavailable": False}],
-        "investment_thesis": [{"text": "영업이익이 900% 늘었다", "unavailable": False}],
-        "upside_factors": [{"text": "상승 전망", "unavailable": False}],
-        "key_risks": [{"text": "위험 전망", "unavailable": False}],
-    }
+    unsupported_item = unsupported_report["sections"]["investment_thesis"][0]
+    unsupported_item["text"] = "영업이익이 900% 늘었다"
+    unsupported_item["original_text"] = "영업이익이 900% 늘었다"
     unsupported = ReportContent(
         question=content.question,
         model=content.model,
@@ -242,7 +264,7 @@ def test_pdf_renders_cited_metadata_once() -> None:
         approved_scope=content.approved_scope,
         revisions=content.revisions,
         report=unsupported_report,
-        sources=[],
+        sources=content.sources,
     )
     with pytest.raises(ValueError, match="수치 항목"):
         build_report_pdf(unsupported, include_cover=False, include_approved_scope=False)
@@ -270,6 +292,7 @@ def test_pdf_keeps_captured_format_c_payload_citations_and_sources() -> None:
         "가격 및 기술적 분석",
         "촉매와 위험",
         "모니터링 지표",
+        "확인되지 않은 항목",
         "Sources",
     ]
     section_lines = [line.strip() for line in text.splitlines()]
@@ -304,12 +327,28 @@ def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> N
     report = copy.deepcopy(content.report)
     report["metadata"]["company"] = None
     report["metadata"]["ticker"] = None
-    report["sections"] = {
-        "key_metrics": [{"label": UNAVAILABLE_TEXT, "value": UNAVAILABLE_TEXT, "unavailable": True}],
-        "investment_thesis": [{"text": UNAVAILABLE_TEXT, "unavailable": True}],
-        "upside_factors": [{"text": UNAVAILABLE_TEXT, "unavailable": True}],
-        "key_risks": [{"text": UNAVAILABLE_TEXT, "unavailable": True}],
-    }
+    report["one_line_summary"].update(
+        text=UNAVAILABLE_TEXT,
+        original_text="근거를 확보하지 못한 요약",
+        disposition="unverified",
+        reason="주장을 확인할 근거가 제공되지 않았습니다.",
+        source_ids=[],
+        unavailable=True,
+    )
+    for section_name, items in report["sections"].items():
+        for item in items:
+            item["disposition"] = "unverified"
+            item["reason"] = "내용이 제공되지 않아 확인할 수 없습니다."
+            item["source_ids"] = []
+            item["unavailable"] = True
+            item["original_text"] = "확인할 원문"
+            if section_name == "key_metrics":
+                item["label"] = UNAVAILABLE_TEXT
+                item["value"] = UNAVAILABLE_TEXT
+                item["original_label"] = "확인할 지표"
+                item["original_value"] = "확인할 값"
+            else:
+                item["text"] = UNAVAILABLE_TEXT
     unavailable_content = ReportContent(
         question=content.question,
         model=content.model,
@@ -325,7 +364,14 @@ def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> N
     )
     assert len(reader.pages) == 1
     assert "승인된 범위" not in text
-    assert text.count(UNAVAILABLE_TEXT) >= 6
+    normalized_text = text.replace("\n", "")
+    assert normalized_text.count(UNAVAILABLE_TEXT) >= 2
+    assert text.count("확인할 원문") == 4
+    assert "확인되지 않은 항목" in text
+    assert "확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다." in normalized_text
+    assert normalized_text.index("확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다.") < normalized_text.index("핵심 지표")
+    assert "근거를 확보하지 못한 요약" in text
+    assert "사유: 내용이 제공되지 않아 확인할 수 없" in text
     assert "출처 없음" in text
 
     emoji_report = copy.deepcopy(content.report)

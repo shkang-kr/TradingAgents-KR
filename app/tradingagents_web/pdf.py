@@ -94,6 +94,41 @@ def _paragraph(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(escape(safe_text).replace("\n", "<br/>"), style)
 
 
+def _finding_text(item: dict[str, Any]) -> str:
+    original = item.get("original_text")
+    if isinstance(original, str) and original:
+        return original
+    original_label = item.get("original_label")
+    original_value = item.get("original_value")
+    if isinstance(original_label, str) or isinstance(original_value, str):
+        return f"{_display(original_label)}: {_display(original_value)}"
+    text = item.get("text")
+    if isinstance(text, str):
+        return text
+    return f"{_display(item.get('label'))}: {_display(item.get('value'))}"
+
+
+def _source_context(item: dict[str, Any], sources: list[dict[str, Any]]) -> str:
+    identifiers = item.get("source_ids")
+    if not isinstance(identifiers, list) or not identifiers:
+        return "연결된 출처 없음"
+    by_id = {source.get("id"): source for source in sources}
+    labels = []
+    for identifier in identifiers:
+        source = by_id.get(identifier)
+        labels.append(
+            f"{identifier} · [{source.get('n')}] {_display(source.get('label'))}"
+            if isinstance(source, dict)
+            else str(identifier)
+        )
+    return " / ".join(labels)
+
+
+def _rejected_paragraph(text: str, style: ParagraphStyle) -> Paragraph:
+    safe_text = escape(_replace_missing_glyphs(text)).replace("\n", "<br/>")
+    return Paragraph(f"<strike>{safe_text}</strike>", style)
+
+
 def _display(value: Any) -> str:
     if not isinstance(value, str):
         return UNAVAILABLE_TEXT
@@ -191,6 +226,14 @@ def build_report_pdf(
         leading=10,
         textColor=colors.HexColor("#66594C"),
     )
+    summary_style = ParagraphStyle(
+        "KoreanOneLineSummary",
+        parent=body,
+        fontName=BOLD_FONT,
+        fontSize=11,
+        leading=17,
+        spaceAfter=2.5 * mm,
+    )
 
     deliverable_title = _deliverable_title(content.analysis_type)
     output = io.BytesIO()
@@ -242,17 +285,68 @@ def build_report_pdf(
         _paragraph(f"검증 모델  {_display(metadata.get('verified_model'))}", meta),
     ]
     section_body = compact if report["format"] == "A" else body
+    summary = report["one_line_summary"]
+    report_story.append(_paragraph("핵심 요약", heading))
+    if summary["disposition"] == "accepted":
+        report_story.append(_paragraph(_display(summary.get("text")), summary_style))
+    else:
+        report_story.append(
+            _paragraph(f"확인되지 않음: {_display(summary.get('reason'))}", summary_style)
+        )
+        if summary["disposition"] == "rejected":
+            report_story.append(_rejected_paragraph(_finding_text(summary), body))
+            report_story.append(
+                _paragraph(
+                    "거부 사유: "
+                    f"{_display(summary.get('reason'))} · 평가: {_display(summary.get('actor'))} / "
+                    f"{_display(summary.get('stage'))} · 계획 단계: {_display(summary.get('plan_step'))} · "
+                    f"출처: {_source_context(summary, content.sources)}",
+                    compact,
+                )
+            )
 
+    unverified: list[dict[str, Any]] = []
+    if summary["disposition"] == "unverified":
+        unverified.append(summary)
     for section_name, items in report["sections"].items():
-        report_story.append(_paragraph(SECTION_TITLES[section_name], heading))
-        if section_name == "key_metrics":
-            for item in items:
+        if not (report["format"] == "C" and section_name == "executive_summary"):
+            report_story.append(_paragraph(SECTION_TITLES[section_name], heading))
+        visible = [item for item in items if item.get("disposition") != "unverified"]
+        unverified.extend(item for item in items if item.get("disposition") == "unverified")
+        if not visible:
+            report_story.append(_paragraph("이 섹션에 표시할 채택 또는 거부 항목이 없습니다.", section_body))
+        for item in visible:
+            if item.get("disposition") == "rejected":
+                report_story.append(_rejected_paragraph(_finding_text(item), section_body))
+                report_story.append(
+                    _paragraph(
+                        "거부 사유: "
+                        f"{_display(item.get('reason'))} · 평가: {_display(item.get('actor'))} / "
+                        f"{_display(item.get('stage'))} · 계획 단계: {_display(item.get('plan_step'))} · "
+                        f"출처: {_source_context(item, content.sources)}",
+                        compact,
+                    )
+                )
+            elif section_name == "key_metrics":
                 report_story.append(
                     _paragraph(f"{_display(item.get('label'))}: {_display(item.get('value'))}", section_body)
                 )
-        else:
-            for item in items:
+            else:
                 report_story.append(_paragraph(_display(item.get("text")), section_body))
+
+    if unverified:
+        report_story.append(_paragraph("확인되지 않은 항목", heading))
+        for item in unverified:
+            report_story.append(_paragraph(_finding_text(item), section_body))
+            report_story.append(
+                _paragraph(
+                    "사유: "
+                    f"{_display(item.get('reason'))} · 평가: {_display(item.get('actor'))} / "
+                    f"{_display(item.get('stage'))} · 계획 단계: {_display(item.get('plan_step'))} · "
+                    f"출처: {_source_context(item, content.sources)}",
+                    compact,
+                )
+            )
 
     report_story.append(_paragraph("Sources", heading))
     if content.sources:

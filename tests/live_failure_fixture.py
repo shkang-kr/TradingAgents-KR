@@ -105,10 +105,12 @@ def _schema_v2_report(fixture: dict[str, Any]) -> dict[str, Any]:
                     }
                 )
         sections[section_name] = converted
+    summary_text = "AWS의 성장성과 투자 부담을 함께 점검해야 합니다. [1]"
     return {
         "schema_version": 2,
         "format": legacy["format"],
         "metadata": copy.deepcopy(legacy["metadata"]),
+        "one_line_summary": {"text": summary_text, **common(summary_text, False)},
         "plan_execution": plan_execution,
         "sections": sections,
     }

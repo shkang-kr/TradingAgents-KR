@@ -42,6 +42,7 @@ describe("deterministic bridge self-test", () => {
     expect(reportPrompt).toContain("in Korean");
     expect(reportPrompt).toContain('"schema_version":2');
     expect(reportPrompt).toContain('"format":"A"');
+    expect(reportPrompt).toContain('"one_line_summary"');
     expect(reportPrompt).toContain('"plan_step":string');
     expect(reportPrompt).toContain("Do not add a disposition");
     expect(reportPrompt).toContain("In plan mode");

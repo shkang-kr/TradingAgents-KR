@@ -52,7 +52,9 @@ def test_static_client_uses_text_only_rendering_and_no_browser_storage() -> None
     assert "textContent" in javascript
     assert "createElement" in javascript
     assert "numberCitations" not in javascript
-    assert "renderReport(event.report, event.sources || [])" in javascript
+    assert "renderReport(payload.report, payload.sources || [])" in javascript
+    assert 'payload.state === "adjudication_ready"' in javascript
+    assert "text-decoration-line:line-through" in (STATIC / "styles.css").read_text(encoding="utf-8")
     assert "data-section=\"sources\"" in html
     assert 'id="report-metadata"' in html
     assert 'id="report-sections"' in html

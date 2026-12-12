@@ -4,6 +4,7 @@
 import asyncio
 import json
 import os
+import re
 import stat
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,6 +55,7 @@ const raw = {
   schema_version: 2,
   format: "A",
   metadata: { company: "NVIDIA", ticker: "NVDA" },
+  one_line_summary: { text: "검증된 한 줄 요약입니다. [e1]", plan_step: "보고서 구성" },
   sections: {
     key_metrics: [{ label: "검증", value: "100 [e1]", plan_step: "보고서 구성" }],
     investment_thesis: [{ text: "깨짐 \uD800 정상 😀 [e1]", plan_step: "보고서 구성" }],
@@ -121,6 +123,9 @@ for (const [format, analysisType] of [["A", "report"], ["C", "comprehensive"]]) 
             analysis_type=analysis_type,
             verified_model="verified-model",
         )
+        assert validated["one_line_summary"]["disposition"] == "accepted"
+        assert "\n" not in validated["one_line_summary"]["text"]
+        assert re.search(r"\[[0-9, ]+\]", validated["one_line_summary"]["text"])
         items = [item for section in validated["sections"].values() for item in section]
         assert {item["disposition"] for item in items} == {"accepted", "rejected", "unverified"}
         assert all(item["original_text"] is not None for item in items)
@@ -178,6 +183,13 @@ report = {
             "reason": None, "actor": "조사 에이전트", "stage": "리서치 실행",
         }],
         "failed_steps": [], "capped_steps": [], "skipped_steps": [],
+    },
+    "one_line_summary": {
+        "text": "확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다.",
+        "original_text": None, "disposition": "unverified",
+        "reason": "주장을 확인할 근거가 제공되지 않았습니다.", "actor": "계약 검증기",
+        "stage": "근거 및 인용 평가", "source_ids": [], "plan_step": "보고서 구성",
+        "plan_step_id": "plan-step-1", "unavailable": True,
     },
     "sections": {
         "key_metrics": [{

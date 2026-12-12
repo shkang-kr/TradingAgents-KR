@@ -209,7 +209,13 @@ def create_app(
     @app.get("/api/research/{research_id}")
     async def research_status(request: Request, research_id: str) -> dict[str, object]:
         research = _owned_research(request, manager, research_id, session_token)
-        return {"research_id": research.id, "state": research.state, "active": research.active}
+        return {
+            "research_id": research.id,
+            "state": research.state,
+            "active": research.active,
+            "adjudication_ready": research.adjudication_ready,
+            "report_ready": research.report_ready,
+        }
 
     @app.get("/api/research/{research_id}/events")
     async def research_events(
@@ -234,7 +240,7 @@ def create_app(
     @app.get("/api/research/{research_id}/pdf")
     async def research_pdf(request: Request, research_id: str) -> StreamingResponse:
         research = _owned_research(request, manager, research_id, session_token)
-        if research.state != "ready_for_followup" or research.report is None:
+        if research.state != "ready_for_followup" or not research.report_ready or research.report is None:
             raise HTTPException(status_code=409, detail="보고서가 완성된 뒤 PDF를 만들 수 있습니다")
         preferences = store.pdf_preferences()
         model = research.model.get("model")
@@ -275,6 +281,16 @@ def create_app(
         research = _owned_research(request, manager, research_id, session_token)
         await _research_action(manager.approve(research))
         return {"research_id": research.id, "state": research.state}
+
+    @app.post("/api/research/{research_id}/generate-report")
+    async def generate_report(request: Request, research_id: str) -> dict[str, object]:
+        research = _owned_research(request, manager, research_id, session_token)
+        await _research_action(manager.generate_report(research))
+        return {
+            "research_id": research.id,
+            "state": research.state,
+            "report_ready": research.report_ready,
+        }
 
     @app.post("/api/research/{research_id}/follow-up", status_code=202)
     async def follow_up(request: Request, research_id: str, payload: FollowUp) -> dict[str, str]:

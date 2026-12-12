@@ -26,7 +26,7 @@ const fixture = JSON.parse(readFileSync(
 ));
 
 function findings(report: ReturnType<typeof normalizeModelReport>) {
-  return Object.values(report.sections).flat();
+  return [report.one_line_summary, ...Object.values(report.sections).flat()];
 }
 
 function counts(report: ReturnType<typeof normalizeModelReport>) {
@@ -49,11 +49,21 @@ describe("schema-v2 adjudication contract", () => {
       );
       expect(report.schema_version).toBe(2);
       expect(report.format).toBe(format);
+      expect(report.one_line_summary).toMatchObject({
+        disposition: "accepted",
+        actor: ADJUDICATION_ACTOR,
+        stage: ADJUDICATION_STAGE,
+      });
+      expect(report.one_line_summary.text).toMatch(/[가-힣].*\[[0-9, ]+\]/u);
+      expect(report.one_line_summary.text).not.toMatch(/[\r\n]/u);
       expect(Object.keys(report.sections)).toEqual([...REPORT_SECTION_ORDER[format]]);
       expect(counts(report)).toEqual(fixture.expected[`disposition_counts_${format}`]);
-      const rawClaims = Object.values(raw.sections).flat().map((item: any) =>
-        "text" in item ? item.text : `${item.label}: ${item.value}`
-      );
+      const rawClaims = [
+        raw.one_line_summary.text,
+        ...Object.values(raw.sections).flat().map((item: any) =>
+          "text" in item ? item.text : `${item.label}: ${item.value}`
+        ),
+      ];
       expect(findings(report).map((item) => item.original_text)).toEqual(rawClaims);
       for (const item of findings(report)) {
         expect(item.actor).toBe(ADJUDICATION_ACTOR);
@@ -65,6 +75,25 @@ describe("schema-v2 adjudication contract", () => {
       expect(accepted.every((item) => item.source_ids.length > 0)).toBe(true);
       expect(accepted.every((item) => item.plan_step_id !== null)).toBe(true);
     }
+  });
+
+  test("requires a cited natural Korean one-line summary", () => {
+    const raw = structuredClone(fixture.raw_reports.A);
+    raw.one_line_summary.text = "근거 없는 한 줄 요약입니다.";
+    const report = normalizeModelReport(
+      JSON.stringify(raw), "report", fixture.sources, injected, fixture.execution_events,
+    );
+    expect(report.one_line_summary).toMatchObject({
+      disposition: "unverified",
+      original_text: "근거 없는 한 줄 요약입니다.",
+      reason: "주장을 확인할 근거가 제공되지 않았습니다.",
+    });
+    raw.one_line_summary.text = "첫 문장입니다. 둘째 문장입니다. [e1]";
+    expect(modelReportSchema.safeParse(raw).success).toBe(false);
+    raw.one_line_summary.text = "첫 문장입니다.\n둘째 줄입니다. [e1]";
+    expect(modelReportSchema.safeParse(raw).success).toBe(false);
+    raw.one_line_summary.text = `${"가".repeat(241)} [e1]`;
+    expect(modelReportSchema.safeParse(raw).success).toBe(false);
   });
 
   test("derives mixed plan outcomes only from execution events", () => {
@@ -152,8 +181,8 @@ describe("schema-v2 adjudication contract", () => {
     const initial = deterministicReportFixture("report");
     const followup = deterministicReportFixture("comprehensive", "verified", "followup");
     expect(initial.schema_version).toBe(2);
-    expect(counts(initial)).toEqual({ accepted: 2, rejected: 1, unverified: 1 });
-    expect(counts(followup)).toEqual({ accepted: 7, rejected: 1, unverified: 2 });
+    expect(counts(initial)).toEqual({ accepted: 3, rejected: 1, unverified: 1 });
+    expect(counts(followup)).toEqual({ accepted: 8, rejected: 1, unverified: 2 });
     expect(JSON.stringify(initial)).toContain('"e1"');
     expect(JSON.stringify(followup)).toContain('"e3"');
     expect(JSON.stringify(followup)).not.toContain("self-test-market");

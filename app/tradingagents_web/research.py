@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import secrets
 from collections import deque
@@ -69,11 +70,15 @@ class Research:
     plan: list[str] = field(default_factory=list)
     plan_steps: list[dict[str, str]] = field(default_factory=list)
     approved_plan: list[str] = field(default_factory=list)
+    approved_plan_steps: list[dict[str, str]] = field(default_factory=list)
     activity: dict[str, dict[str, Any]] = field(default_factory=dict)
     revisions: list[str] = field(default_factory=list)
     answer: str | None = None
     report: dict[str, Any] | None = None
     sources: list[dict[str, Any]] = field(default_factory=list)
+    adjudication: dict[str, Any] | None = None
+    adjudication_ready: bool = False
+    report_ready: bool = False
     state: str = "planning"
     phase: str = "plan"
     engine_session: str | None = None
@@ -149,9 +154,32 @@ class ResearchManager:
     async def approve(self, research: Research) -> None:
         if research.state != "awaiting_approval":
             raise ResearchStateError("plan is not awaiting approval")
-        research.approved_plan = list(research.plan)
+        research.approved_plan_steps = [
+            {"id": f"plan-step-{index}", "text": step["text"]}
+            for index, step in enumerate(research.plan_steps, 1)
+        ]
+        research.approved_plan = [step["text"] for step in research.approved_plan_steps]
+        research.plan_steps = [
+            {**step, "id": approved["id"]}
+            for step, approved in zip(research.plan_steps, research.approved_plan_steps, strict=True)
+        ]
         research.activity = {}
-        await self._start(research, question=research.question, phase="approve", next_state="ready_for_followup")
+        research.adjudication = None
+        research.adjudication_ready = False
+        research.report_ready = False
+        await self._start(research, question=research.question, phase="approve", next_state="adjudication_ready")
+
+    async def generate_report(self, research: Research) -> None:
+        if (
+            research.state != "adjudication_ready"
+            or not research.adjudication_ready
+            or research.report is None
+            or research.adjudication is None
+        ):
+            raise ResearchStateError("adjudication is not ready")
+        research.report_ready = True
+        research.state = "ready_for_followup"
+        await research.publish(self._state_event(research))
 
     async def follow_up(self, research: Research, question: str) -> None:
         if research.state != "ready_for_followup":
@@ -160,11 +188,15 @@ class ResearchManager:
         research.plan = []
         research.plan_steps = []
         research.approved_plan = []
+        research.approved_plan_steps = []
         research.activity = {}
         research.revisions = []
         research.answer = None
         research.report = None
         research.sources = []
+        research.adjudication = None
+        research.adjudication_ready = False
+        research.report_ready = False
         await self._start(research, question=question, phase="plan", next_state="awaiting_approval")
 
     async def cancel(self, research: Research) -> None:
@@ -201,13 +233,17 @@ class ResearchManager:
             event = envelope["event"]
             event_type = event["type"]
             if event_type == "plan.updated":
-                research.plan_steps = [dict(step) for step in event["steps"]]
+                research.plan_steps = self._aligned_plan_steps(research, event["steps"])
                 research.plan = [step["text"] for step in research.plan_steps]
             elif event_type == "agent.started":
                 activity_id = str(envelope.get("run") or f"agent:{event.get('agent', 'unknown')}")
                 open_agents.add(activity_id)
                 research.activity[f"agent:{activity_id}"] = {
-                    "kind": "agent", "id": activity_id, "status": "active", "event": dict(event)
+                    "kind": "agent",
+                    "id": activity_id,
+                    "status": "active",
+                    "plan_step_ids": self._active_plan_step_ids(research),
+                    "event": dict(event),
                 }
             elif event_type in {"agent.completed", "agent.failed", "agent.capped"}:
                 activity_id = str(
@@ -216,24 +252,35 @@ class ResearchManager:
                 )
                 open_agents.discard(activity_id)
                 status = {"agent.completed": "done", "agent.failed": "failed", "agent.capped": "capped"}[event_type]
-                previous_event = research.activity.get(f"agent:{activity_id}", {}).get("event", {})
+                previous = research.activity.get(f"agent:{activity_id}", {})
+                previous_event = previous.get("event", {})
                 research.activity[f"agent:{activity_id}"] = {
-                    "kind": "agent", "id": activity_id, "status": status,
+                    "kind": "agent",
+                    "id": activity_id,
+                    "status": status,
+                    "plan_step_ids": previous.get("plan_step_ids") or self._active_plan_step_ids(research),
                     "event": {**previous_event, **event},
                 }
             elif event_type == "tool.called" and isinstance(event.get("call"), str):
                 call = event["call"]
                 open_tools.add(call)
                 research.activity[f"tool:{call}"] = {
-                    "kind": "tool", "id": call, "status": "active", "event": dict(event)
+                    "kind": "tool",
+                    "id": call,
+                    "status": "active",
+                    "plan_step_ids": self._active_plan_step_ids(research),
+                    "event": dict(event),
                 }
             elif event_type in {"tool.completed", "tool.failed"} and isinstance(event.get("call"), str):
                 call = event["call"]
                 open_tools.discard(call)
-                previous_event = research.activity.get(f"tool:{call}", {}).get("event", {})
+                previous = research.activity.get(f"tool:{call}", {})
+                previous_event = previous.get("event", {})
                 research.activity[f"tool:{call}"] = {
-                    "kind": "tool", "id": call,
+                    "kind": "tool",
+                    "id": call,
                     "status": "done" if event_type == "tool.completed" else "failed",
+                    "plan_step_ids": previous.get("plan_step_ids") or self._active_plan_step_ids(research),
                     "event": {**previous_event, **event},
                 }
             elif event_type == "turn.completed" and phase == "approve":
@@ -294,7 +341,7 @@ class ResearchManager:
                     {
                         **step,
                         **(
-                            {"status": "skipped", "reason": "완료 확인되지 않음"}
+                            {"status": "skipped", "reason": "완료 여부를 확인할 수 없어 건너뛰었습니다."}
                             if step.get("status") in {"pending", "active"}
                             else {}
                         ),
@@ -303,20 +350,39 @@ class ResearchManager:
                 ]
                 if any(step.get("status") not in {"done", "skipped"} for step in research.plan_steps):
                     raise BridgeError("조사 계획 상태가 완료되지 않았습니다")
+                plan_execution = self._derive_plan_execution(research)
+                report_plan = held_report.get("plan_execution")
+                if not isinstance(report_plan, dict) or report_plan.get("approved_plan") != plan_execution["approved_plan"]:
+                    raise BridgeError("승인된 조사 계획과 보고서 연결이 일치하지 않습니다")
                 research.answer = held_answer
                 research.report = held_report
                 research.sources = held_sources
-                await research.publish(held_completion)
+                research.adjudication = self._build_adjudication(
+                    report=held_report,
+                    sources=held_sources,
+                    plan_execution=plan_execution,
+                )
+                research.adjudication_ready = True
+                research.report_ready = False
             research.state = "error" if failed else next_state
             await research.publish(self._state_event(research))
         except asyncio.CancelledError:
             research.state = "cancelled"
+            research.report = None
+            research.sources = []
+            research.answer = None
+            research.adjudication = None
+            research.adjudication_ready = False
+            research.report_ready = False
             await research.publish({"type": "web.state", "state": "cancelled", "phase": phase})
         except BridgeError:
             research.state = "error"
             research.report = None
             research.sources = []
             research.answer = None
+            research.adjudication = None
+            research.adjudication_ready = False
+            research.report_ready = False
             await research.publish(
                 {
                     "type": "web.error",
@@ -340,17 +406,150 @@ class ResearchManager:
         for session in {research.engine_session for research in evicted if research.engine_session}:
             await self.engine.delete_session(session)
 
+    def _aligned_plan_steps(self, research: Research, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        aligned: list[dict[str, Any]] = []
+        approved_by_text = {step["text"]: step["id"] for step in research.approved_plan_steps}
+        for index, step in enumerate(steps):
+            item = dict(step)
+            identifier = approved_by_text.get(item.get("text"))
+            if identifier is None and index < len(research.approved_plan_steps):
+                identifier = research.approved_plan_steps[index]["id"]
+            if identifier is not None:
+                item["id"] = identifier
+            aligned.append(item)
+        return aligned
+
+    def _active_plan_step_ids(self, research: Research) -> list[str]:
+        return [
+            step["id"]
+            for step in research.plan_steps
+            if step.get("status") == "active" and isinstance(step.get("id"), str)
+        ]
+
+    def _derive_plan_execution(self, research: Research) -> dict[str, Any]:
+        approved = copy.deepcopy(research.approved_plan_steps)
+        by_id = {step["id"]: step["text"] for step in approved}
+
+        def outcome(
+            identifier: str,
+            *,
+            detail: str,
+            reason: str | None,
+            actor: str,
+        ) -> dict[str, Any]:
+            return {
+                "plan_step_id": identifier,
+                "plan_step": by_id[identifier],
+                "detail": detail,
+                "reason": reason,
+                "actor": actor,
+                "stage": "리서치 실행",
+            }
+
+        completed: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        for step in research.plan_steps:
+            identifier = step.get("id")
+            if not isinstance(identifier, str) or identifier not in by_id:
+                continue
+            if step.get("status") == "done":
+                completed.append(
+                    outcome(identifier, detail=by_id[identifier], reason=None, actor="조사 에이전트")
+                )
+            elif step.get("status") == "skipped":
+                reason = step.get("reason")
+                skipped.append(
+                    outcome(
+                        identifier,
+                        detail=by_id[identifier],
+                        reason=(
+                            reason
+                            if isinstance(reason, str) and reason.strip()
+                            else "완료 여부를 확인할 수 없어 건너뛰었습니다."
+                        ),
+                        actor="조사 에이전트",
+                    )
+                )
+
+        def activity_outcomes(status: str) -> list[dict[str, Any]]:
+            seen: set[str] = set()
+            results: list[dict[str, Any]] = []
+            for activity in research.activity.values():
+                if activity.get("status") != status:
+                    continue
+                for identifier in activity.get("plan_step_ids", []):
+                    if identifier not in by_id or identifier in seen:
+                        continue
+                    seen.add(identifier)
+                    if status == "failed":
+                        results.append(
+                            outcome(
+                                identifier,
+                                detail="조사 활동 실패",
+                                reason="일부 조사 활동이 결과를 반환하지 못했습니다.",
+                                actor="조사 도구" if activity.get("kind") == "tool" else "조사 에이전트",
+                            )
+                        )
+                    else:
+                        results.append(
+                            outcome(
+                                identifier,
+                                detail="조사 에이전트 실행",
+                                reason="실행 한도에 도달해 조사가 제한되었습니다.",
+                                actor="조사 에이전트",
+                            )
+                        )
+            return results
+
+        return {
+            "approved_plan": approved,
+            "completed_steps": completed,
+            "failed_steps": activity_outcomes("failed"),
+            "capped_steps": activity_outcomes("capped"),
+            "skipped_steps": skipped,
+        }
+
+    def _build_adjudication(
+        self,
+        *,
+        report: dict[str, Any],
+        sources: list[dict[str, Any]],
+        plan_execution: dict[str, Any],
+    ) -> dict[str, Any]:
+        findings: list[dict[str, Any]] = [
+            {"section": "one_line_summary", "index": 0, **copy.deepcopy(report["one_line_summary"])}
+        ]
+        for section, items in report["sections"].items():
+            for index, item in enumerate(items):
+                findings.append({"section": section, "index": index, **copy.deepcopy(item)})
+        return {
+            "schema_version": 1,
+            "plan_execution": copy.deepcopy(plan_execution),
+            "findings": findings,
+            "sources": copy.deepcopy(sources),
+        }
+
     def _state_event(self, research: Research) -> dict[str, Any]:
-        event: dict[str, Any] = {"type": "web.state", "state": research.state, "phase": research.phase}
+        event: dict[str, Any] = {
+            "type": "web.state",
+            "state": research.state,
+            "phase": research.phase,
+            "adjudication_ready": research.adjudication_ready,
+            "report_ready": research.report_ready,
+        }
         if research.plan_steps:
             event["plan_steps"] = [dict(step) for step in research.plan_steps]
         if research.activity:
             event["activity"] = [dict(item) for item in research.activity.values()]
         if research.state == "awaiting_approval":
             event["plan"] = list(research.plan)
+        elif research.state == "adjudication_ready" and research.adjudication is not None:
+            event["adjudication"] = copy.deepcopy(research.adjudication)
         elif research.state == "ready_for_followup" and research.report is not None:
-            event["report"] = research.report
-            event["sources"] = list(research.sources)
+            event["report"] = copy.deepcopy(research.report)
+            event["sources"] = copy.deepcopy(research.sources)
+            if research.adjudication is not None:
+                event["adjudication"] = copy.deepcopy(research.adjudication)
         return event
 
     async def stream(self, research: Research, after: int = 0, *, once: bool = False) -> AsyncIterator[str]:

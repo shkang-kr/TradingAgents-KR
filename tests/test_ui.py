@@ -100,6 +100,32 @@ def live_server(tmp_path_factory):
         os.environ["TRADINGAGENTS_WEB_HOME"] = previous
 
 
+def generate_report_from_dashboard(page, analysis_type: str) -> None:
+    page.locator("#adjudication-title").wait_for()
+    assert page.locator("#adjudication-panel").is_visible()
+    assert page.locator("#report-panel").is_hidden()
+    cards = page.locator("#adjudication-cards button")
+    assert cards.count() == 6
+    expected_counts = ["2", "2", "0", "3", "1", "1"] if analysis_type == "report" else ["2", "2", "0", "8", "1", "2"]
+    assert cards.locator("strong").all_text_contents() == expected_counts
+    assert "승인된 계획" in page.locator(".adjudication-flow").text_content()
+    assert "실패·제한·건너뜀" in page.locator(".adjudication-flow").text_content()
+    cards.first.focus()
+    page.keyboard.press("Enter")
+    assert page.locator("#adjudication-dialog").is_visible()
+    assert page.locator("#adjudication-list li").count() == 2
+    page.keyboard.press("Escape")
+    assert page.evaluate("() => document.activeElement === document.querySelector('#adjudication-cards button')")
+    for index in range(1, 6):
+        cards.nth(index).click()
+        assert page.locator("#adjudication-dialog").is_visible()
+        assert page.locator("#adjudication-list li").count() >= 1
+        page.locator("#close-adjudication-dialog").click()
+    label = "리서치 보고서 생성" if analysis_type == "report" else "종합 보고서 생성"
+    page.get_by_role("button", name=label, exact=True).click()
+    page.locator("#report-panel").wait_for(state="visible")
+
+
 @pytest.mark.parametrize("viewport", [{"width": 1440, "height": 1000}, {"width": 390, "height": 844}])
 @pytest.mark.parametrize(
     ("analysis_type", "title", "completion_text", "section_order"),
@@ -108,7 +134,7 @@ def live_server(tmp_path_factory):
             "report",
             "리서치 보고서",
             "한국어 투자 의견입니다.",
-            ["metadata", "key_metrics", "investment_thesis", "upside_factors", "key_risks", "sources"],
+            ["metadata", "one_line_summary", "key_metrics", "investment_thesis", "upside_factors", "key_risks", "unverified", "sources"],
         ),
         (
             "comprehensive",
@@ -123,6 +149,7 @@ def live_server(tmp_path_factory):
                 "price_technical_analysis",
                 "catalysts_and_risks",
                 "monitoring_indicators",
+                "unverified",
                 "sources",
             ],
         ),
@@ -151,6 +178,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         page.get_by_text("수정된 범위: 위험 요인을 먼저 검토해 줘", exact=True).wait_for()
 
         page.locator("#approve-plan").click()
+        generate_report_from_dashboard(page, analysis_type)
         page.get_by_text(completion_text, exact=False).wait_for()
         assert page.locator("#report-title").text_content() == title
         assert page.locator("#progress-panel").is_visible()
@@ -158,6 +186,12 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         assert page.locator("#report-body [data-section]").evaluate_all(
             "nodes => nodes.map(node => node.dataset.section)"
         ) == section_order
+        summary_line = page.locator("#report-summary-text")
+        assert summary_line.text_content() == "검증된 시장 자료와 공시에 따르면 성장성과 위험을 함께 살펴야 합니다. [1]"
+        assert int(summary_line.evaluate("node => getComputedStyle(node).fontWeight")) >= 700
+        assert page.locator("#report-summary").evaluate(
+            "node => Boolean(node.compareDocumentPosition(document.querySelector('#report-sections')) & Node.DOCUMENT_POSITION_FOLLOWING)"
+        )
         if analysis_type == "comprehensive":
             summary = page.locator("[data-section='executive_summary']")
             assert summary.is_visible()
@@ -166,7 +200,19 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         report = page.locator("#report-body").text_content()
         assert "<img src=x onerror=alert(1)>" in report
         assert "<script>alert(1)</script>" in report
-        assert "확인되지 않음: 내용이 제공되지 않음" in report
+        assert "확인되지 않은 항목" in report
+        assert "경쟁사 전망은 추가 자료가 필요합니다." in report or "공식 전망 자료를 확보하지 못했습니다." in report
+        rejected = page.locator(".rejected-trigger").first
+        assert rejected.is_visible()
+        assert rejected.evaluate("node => getComputedStyle(node).textDecorationLine") == "line-through"
+        rejected.focus()
+        assert page.locator(".rejection-popover").first.is_visible()
+        assert "거부 사유" in page.locator(".rejection-popover").first.text_content()
+        rejected.press("Escape")
+        rejected.click()
+        assert rejected.get_attribute("aria-expanded") == "true"
+        rejected.click()
+        assert rejected.get_attribute("aria-expanded") == "false"
         assert "[1]" in report
         assert page.locator("#report-body img").count() == 0
         assert page.locator("#report-body script").count() == 0
@@ -204,6 +250,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         assert page.locator("#source-list li").count() == 0
         assert page.locator("#pdf-button").is_disabled()
         page.locator("#approve-plan").click()
+        generate_report_from_dashboard(page, analysis_type)
         page.get_by_text(completion_text, exact=False).wait_for()
         assert page.locator("#report-body [data-section]").evaluate_all(
             "nodes => nodes.map(node => node.dataset.section)"
@@ -236,6 +283,7 @@ def test_delayed_followup_response_cannot_erase_completed_report(live_server) ->
         page.locator("#research-form button[type=submit]").click()
         page.get_by_text("질문 범위: NVDA 지연 응답 검증", exact=True).wait_for()
         page.locator("#approve-plan").click()
+        generate_report_from_dashboard(page, "comprehensive")
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
 
         page.locator("#followup").fill("  공백 후속 질문  ")
@@ -243,6 +291,7 @@ def test_delayed_followup_response_cannot_erase_completed_report(live_server) ->
         page.get_by_text("질문 범위: 공백 후속 질문", exact=True).wait_for()
         assert page.locator("#followup").input_value() == ""
         page.locator("#approve-plan").click()
+        generate_report_from_dashboard(page, "comprehensive")
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
 
         page.evaluate(
@@ -264,6 +313,7 @@ def test_delayed_followup_response_cannot_erase_completed_report(live_server) ->
         page.locator("#followup-form button").click()
         page.get_by_text("질문 범위: 동일 후속 질문", exact=True).wait_for()
         page.locator("#approve-plan").click()
+        generate_report_from_dashboard(page, "comprehensive")
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
         completed = page.locator("#report-body").text_content()
         assert page.locator("#pdf-button").is_enabled()
@@ -286,6 +336,7 @@ def test_followup_acknowledgement_invalidates_report_when_sse_is_disconnected(li
         page.locator("#research-form button[type=submit]").click()
         page.get_by_text("질문 범위: NVDA SSE 단절 검증", exact=True).wait_for()
         page.locator("#approve-plan").click()
+        generate_report_from_dashboard(page, "comprehensive")
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
         assert page.locator("#pdf-button").is_enabled()
 
@@ -331,14 +382,14 @@ def test_replayed_completion_renders_without_approval_start_event(live_server) -
               handleEvent({type: "web.state", state: "running", phase: "plan"});
               handleEvent({event: {type: "turn.completed", report: payload.report, sources: payload.sources}});
               handleEvent({
-                type: "web.state", state: "ready_for_followup", phase: "approve",
+                type: "web.state", state: "ready_for_followup", phase: "approve", report_ready: true,
                 report: payload.report, sources: payload.sources
               });
             }""",
             {"report": report, "sources": sources},
         )
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
-        assert page.locator("#report-body [data-section]").count() == 9
+        assert page.locator("#report-body [data-section]").count() == 10
         assert page.locator("#pdf-button").is_enabled()
         assert (page.locator("#source-list").text_content() or "").count(
             "기준일: 확인되지 않음: 내용이 제공되지 않음"
@@ -358,7 +409,7 @@ def test_replayed_completion_renders_without_approval_start_event(live_server) -
         assert page.locator("#status").text_content() == "계획 작성 중"
         page.evaluate(
             """payload => handleEvent({
-              type: "web.state", state: "ready_for_followup", phase: "approve",
+              type: "web.state", state: "ready_for_followup", phase: "approve", report_ready: true,
               report: payload.report, sources: payload.sources
             })""",
             {"report": report, "sources": sources},
@@ -385,7 +436,7 @@ def test_replayed_completion_renders_without_approval_start_event(live_server) -
             page.evaluate(
                 """payload => {
                   handleEvent({
-                    type: "web.state", state: "ready_for_followup", phase: "approve",
+                    type: "web.state", state: "ready_for_followup", phase: "approve", report_ready: true,
                     report: payload.report, sources: payload.sources
                   });
                   handleEvent({type: "web.state", state: payload.terminal, phase: "plan"});
@@ -438,7 +489,7 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
               handleEvent({event: {type: "plan.updated", steps: payload.planTransitions[2].steps}});
               handleEvent({event: {type: "turn.completed", report: payload.report, sources: payload.sources}});
               handleEvent({
-                type: "web.state", state: "ready_for_followup", phase: "approve",
+                type: "web.state", state: "ready_for_followup", phase: "approve", report_ready: true,
                 report: payload.report, sources: payload.sources,
                 plan_steps: payload.planTransitions[2].steps, activity: payload.activity
               });
@@ -458,12 +509,14 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
         summary = page.locator("[data-section='executive_summary']")
         assert summary.is_visible()
         assert summary.locator("h3").text_content() == "핵심 요약"
-        assert summary.locator("li").count() == 5
+        assert summary.locator("li").count() == 4
         summary_items = summary.locator("li").all_text_contents()
-        assert summary_items[0] == "확인되지 않음: 수치 근거가 확인되지 않음"
-        assert "AWS 매출은 전년 동기 대비 39% 증가" in summary_items[1]
-        for section_name, count in fixture["expected"]["item_counts"].items():
-            assert page.locator(f"[data-section='{section_name}'] li").count() == count
+        assert "AWS 매출은 전년 동기 대비 39% 증가" in summary_items[0]
+        assert page.locator("#unverified-list li").count() >= 1
+        assert "확인되지 않음: 수치 근거가 확인되지 않음" in page.locator("#unverified-list").text_content()
+        for section_name, items in report["sections"].items():
+            visible_count = sum(item["disposition"] != "unverified" for item in items)
+            assert page.locator(f"[data-section='{section_name}'] li").count() == max(visible_count, 1)
         assert page.locator("#source-list li").count() == 15
         browser_citations = {
             int(number)
@@ -479,6 +532,64 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
         }
         assert browser_citations == fixture_citations
         assert browser_citations == set(range(1, 16))
+        browser.close()
+
+
+def test_unverified_one_line_summary_uses_bold_fallback_and_bottom_context(live_server) -> None:
+    report = structured_report_fixture("report", "openai.gpt-5")
+    report["one_line_summary"].update(
+        text="확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다.",
+        original_text="근거를 확보하지 못한 한 줄 요약",
+        disposition="unverified",
+        reason="주장을 확인할 근거가 제공되지 않았습니다.",
+        source_ids=[],
+        unavailable=True,
+    )
+    sources = [{"n": 1, "id": "e1", "tool": "fixture", "label": "자료", "source": "fixture"}]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.evaluate(
+            """payload => {
+              beginWorkspace("한 줄 요약 확인", "report");
+              renderReport(payload.report, payload.sources);
+              show(elements.reportPanel, true);
+            }""",
+            {"report": report, "sources": sources},
+        )
+        summary = page.locator("#report-summary-text")
+        assert summary.text_content() == "확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다."
+        assert int(summary.evaluate("node => getComputedStyle(node).fontWeight")) >= 700
+        assert "근거를 확보하지 못한 한 줄 요약" in page.locator("#unverified-list").text_content()
+        assert page.locator("#report-body [data-section]").first.get_attribute("data-section") == "metadata"
+        assert page.locator("#report-body [data-section]").nth(1).get_attribute("data-section") == "one_line_summary"
+        browser.close()
+
+
+def test_zero_unverified_dashboard_has_clear_empty_state(live_server) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.evaluate(
+            """() => {
+              beginWorkspace("빈 판정 검증", "comprehensive");
+              renderAdjudication({
+                schema_version: 1,
+                plan_execution: {
+                  approved_plan: [], completed_steps: [], failed_steps: [], capped_steps: [], skipped_steps: []
+                },
+                findings: [],
+                sources: []
+              });
+            }"""
+        )
+        card = page.locator("button[data-adjudication-card='unverified']")
+        assert card.locator("strong").text_content() == "0"
+        assert card.locator("small").text_content() == "해당 항목 없음"
+        card.click()
+        assert page.locator("#adjudication-list .empty-state").text_content() == "해당 항목이 없습니다."
         browser.close()
 
 

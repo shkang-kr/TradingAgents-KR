@@ -4,12 +4,14 @@
 
 const state = {
   researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [], report: null,
+  adjudication: null, adjudicationLists: {}, lastAdjudicationTrigger: null,
   toolLabels: new Map(), activityItems: new Map(), turnActive: false, followupEditVersion: 0,
   followupSubmission: 0,
   reportVersion: 0
 };
 const CANCEL_TIMEOUT_MS = 10000;
 const UNAVAILABLE_TEXT = "확인되지 않음: 내용이 제공되지 않음";
+const UNAVAILABLE_PREFIX = "확인되지 않음:";
 const EMPTY_SOURCES_TEXT = "출처 없음";
 const byId = (id) => document.getElementById(id);
 
@@ -83,10 +85,17 @@ const elements = {
   approve: byId("approve-plan"), progressPanel: byId("progress-panel"),
   progressPlanList: byId("progress-plan-list"), progressList: byId("progress-list"),
   reportPanel: byId("report-panel"), reportTitle: byId("report-title"), reportBody: byId("report-body"),
+  adjudicationPanel: byId("adjudication-panel"), adjudicationTitle: byId("adjudication-title"),
+  adjudicationCards: byId("adjudication-cards"), generateReport: byId("generate-report"),
+  adjudicationDialog: byId("adjudication-dialog"), adjudicationDialogTitle: byId("adjudication-dialog-title"),
+  adjudicationList: byId("adjudication-list"), closeAdjudicationDialog: byId("close-adjudication-dialog"),
   reportMetadata: byId("report-metadata"), reportEdition: byId("report-edition"),
   reportCompany: byId("report-company"), reportTicker: byId("report-ticker"),
   reportDate: byId("report-date"), reportModel: byId("report-model"),
+  reportSummary: byId("report-summary"), reportSummaryText: byId("report-summary-text"),
+  reportSummaryDetail: byId("report-summary-detail"),
   reportSections: byId("report-sections"), reportSources: byId("report-sources"),
+  reportUnverified: byId("report-unverified"), unverifiedList: byId("unverified-list"),
   sourceList: byId("source-list"),
   followupForm: byId("followup-form"), followup: byId("followup"), error: byId("error-box"),
   cancel: byId("cancel-turn"), pdf: byId("pdf-button"), settings: byId("settings-dialog"),
@@ -115,14 +124,34 @@ function resetReportTemplate() {
   state.sources = [];
   elements.reportBody.classList.remove("template-a", "template-c");
   elements.reportMetadata.removeAttribute("data-section");
+  elements.reportSummary.dataset.section = "one_line_summary";
   setText(elements.reportEdition, "");
   setText(elements.reportCompany, "");
   setText(elements.reportTicker, "");
   setText(elements.reportDate, "");
   setText(elements.reportModel, "");
+  setText(elements.reportSummaryText, "");
+  elements.reportSummaryDetail.replaceChildren();
   elements.reportSections.replaceChildren();
+  elements.unverifiedList.replaceChildren();
+  show(elements.reportUnverified, false);
   elements.sourceList.replaceChildren();
   elements.pdf.disabled = true;
+}
+
+function resetAdjudication() {
+  state.adjudication = null;
+  state.adjudicationLists = {};
+  state.lastAdjudicationTrigger = null;
+  elements.adjudicationList.replaceChildren();
+  show(elements.adjudicationPanel, false);
+  if (elements.adjudicationDialog.open) elements.adjudicationDialog.close();
+  elements.adjudicationCards.querySelectorAll("button").forEach((button) => {
+    setText(button.querySelector("strong"), "0");
+    const empty = button.querySelector("small");
+    if (empty) setText(empty, "해당 항목 없음");
+  });
+  elements.generateReport.disabled = true;
 }
 
 async function api(path, options = {}) {
@@ -185,6 +214,7 @@ function beginWorkspace(question, analysisType) {
   show(elements.workspace, true);
   show(elements.planPanel, true);
   show(elements.progressPanel, false);
+  resetAdjudication();
   show(elements.reportPanel, false);
   show(elements.cancel, true);
   clearError();
@@ -263,7 +293,6 @@ function handleEvent(payload) {
       addProgress(noticeLabel(event), event.level !== "error");
       break;
     case "turn.completed":
-      if (event.report && typeof event.report === "object") renderReport(event.report, event.sources || []);
       break;
     case "turn.failed":
       showError(event.error && event.error.message ? event.error.message : "분석을 완료하지 못했습니다.");
@@ -280,13 +309,15 @@ function handleWebState(payload) {
     state.turnActive = true;
     show(elements.cancel, true);
     setControlsDisabled(true);
+    resetAdjudication();
     if (payload.phase === "approve") {
       stage("run");
       elements.progressPlanList.replaceChildren();
-  elements.progressList.replaceChildren();
+      elements.progressList.replaceChildren();
       state.toolLabels.clear();
-  state.activityItems.clear();
+      state.activityItems.clear();
       resetReportTemplate();
+      resetAdjudication();
       show(elements.reportPanel, false);
       show(elements.planPanel, false);
       show(elements.progressPanel, true);
@@ -297,10 +328,11 @@ function handleWebState(payload) {
       stage("plan");
       elements.planList.replaceChildren();
       elements.progressPlanList.replaceChildren();
-  elements.progressList.replaceChildren();
+      elements.progressList.replaceChildren();
       state.toolLabels.clear();
-  state.activityItems.clear();
+      state.activityItems.clear();
       resetReportTemplate();
+      resetAdjudication();
       show(elements.reportPanel, false);
       show(elements.progressPanel, false);
       show(elements.planPanel, true);
@@ -315,10 +347,11 @@ function handleWebState(payload) {
   if (payload.state === "awaiting_approval") {
     stage("plan");
     elements.progressPlanList.replaceChildren();
-  elements.progressList.replaceChildren();
+    elements.progressList.replaceChildren();
     state.toolLabels.clear();
-  state.activityItems.clear();
+    state.activityItems.clear();
     resetReportTemplate();
+    resetAdjudication();
     show(elements.planPanel, true);
     show(elements.progressPanel, false);
     show(elements.reportPanel, false);
@@ -328,25 +361,43 @@ function handleWebState(payload) {
     setText(elements.kicker, "PLAN MODE");
     setText(elements.title, "조사 범위를 확인해 주세요");
     elements.revision.focus();
-  } else if (payload.state === "ready_for_followup") {
+  } else if (payload.state === "adjudication_ready") {
+    resetReportTemplate();
+    if (Array.isArray(payload.plan_steps)) renderApprovedPlan(payload.plan_steps);
+    if (Array.isArray(payload.activity)) renderActivitySnapshot(payload.activity);
+    renderAdjudication(payload.adjudication);
+    stage("report");
+    setPlanControls(false);
+    setText(elements.status, "검토 완료");
+    setText(elements.kicker, "RESEARCH REVIEW");
+    setText(elements.title, "리서치 검토가 완료되었습니다");
+    show(elements.planPanel, false);
+    show(elements.progressPanel, true);
+    show(elements.reportPanel, false);
+    show(elements.adjudicationPanel, true);
+    elements.adjudicationTitle.focus();
+  } else if (payload.state === "ready_for_followup" && payload.report_ready === true) {
     if (payload.report && typeof payload.report === "object") renderReport(payload.report, payload.sources || []);
+    if (payload.adjudication && typeof payload.adjudication === "object") state.adjudication = payload.adjudication;
     if (Array.isArray(payload.plan_steps)) renderApprovedPlan(payload.plan_steps);
     if (Array.isArray(payload.activity)) renderActivitySnapshot(payload.activity);
     stage("report");
     setPlanControls(false);
-    setText(elements.status, "분석 완료");
+    setText(elements.status, "보고서 준비 완료");
     setText(elements.kicker, "RESEARCH COMPLETE");
-    setText(elements.title, "리서치 보고서가 완성되었습니다");
+    setText(elements.title, state.analysisType === "report" ? "리서치 보고서가 완성되었습니다" : "종합 보고서가 완성되었습니다");
     show(elements.planPanel, false);
     show(elements.progressPanel, true);
+    show(elements.adjudicationPanel, false);
     show(elements.reportPanel, true);
     byId("report-title").focus();
   } else if (payload.state === "cancelled" || payload.state === "error") {
     elements.progressPlanList.replaceChildren();
-  elements.progressList.replaceChildren();
+    elements.progressList.replaceChildren();
     state.toolLabels.clear();
-  state.activityItems.clear();
+    state.activityItems.clear();
     resetReportTemplate();
+    resetAdjudication();
     show(elements.planPanel, false);
     show(elements.progressPanel, false);
     show(elements.reportPanel, false);
@@ -419,6 +470,136 @@ function addProgress(label, done) {
   elements.progressList.append(item);
 }
 
+function findingText(item) {
+  if (item && typeof item.original_text === "string" && item.original_text) return item.original_text;
+  if (item && (typeof item.original_label === "string" || typeof item.original_value === "string")) {
+    return `${displayValue(item.original_label)}: ${displayValue(item.original_value)}`;
+  }
+  if (item && typeof item.text === "string") return item.text;
+  if (item && (typeof item.label === "string" || typeof item.value === "string")) {
+    return `${displayValue(item.label)}: ${displayValue(item.value)}`;
+  }
+  return UNAVAILABLE_TEXT;
+}
+
+function sourceContext(sourceIds, sources = state.adjudication && state.adjudication.sources) {
+  const safeSources = Array.isArray(sources) ? sources : [];
+  const byIdentifier = new Map(safeSources.map((source) => [source && source.id, source]));
+  if (!Array.isArray(sourceIds) || !sourceIds.length) return "연결된 출처 없음";
+  return sourceIds.map((identifier) => {
+    const source = byIdentifier.get(identifier);
+    return source ? `${identifier} · ${sourceText(source)}` : identifier;
+  }).join(" / ");
+}
+
+function renderAdjudication(adjudication) {
+  resetAdjudication();
+  if (!adjudication || typeof adjudication !== "object") return;
+  const execution = adjudication.plan_execution && typeof adjudication.plan_execution === "object"
+    ? adjudication.plan_execution : {};
+  const findings = Array.isArray(adjudication.findings) ? adjudication.findings : [];
+  const withExecutionStatus = (items, status) => (Array.isArray(items) ? items : []).map((item) => ({...item, execution_status: status}));
+  state.adjudication = adjudication;
+  state.adjudicationLists = {
+    approved: withExecutionStatus(execution.approved_plan, "승인된 계획"),
+    completed: withExecutionStatus(execution.completed_steps, "조사 완료"),
+    exceptions: [
+      ...withExecutionStatus(execution.failed_steps, "조사 실패"),
+      ...withExecutionStatus(execution.capped_steps, "조사 제한"),
+      ...withExecutionStatus(execution.skipped_steps, "건너뜀")
+    ],
+    accepted: findings.filter((item) => item && item.disposition === "accepted"),
+    rejected: findings.filter((item) => item && item.disposition === "rejected"),
+    unverified: findings.filter((item) => item && item.disposition === "unverified")
+  };
+  elements.adjudicationCards.querySelectorAll("button").forEach((button) => {
+    const items = state.adjudicationLists[button.dataset.adjudicationCard] || [];
+    setText(button.querySelector("strong"), String(items.length));
+    const empty = button.querySelector("small");
+    if (empty) setText(empty, items.length ? "항목을 눌러 확인" : "해당 항목 없음");
+  });
+  elements.generateReport.disabled = false;
+  setText(elements.generateReport, state.analysisType === "report" ? "리서치 보고서 생성" : "종합 보고서 생성");
+  show(elements.adjudicationPanel, true);
+}
+
+function detailRow(list, term, value) {
+  const wrapper = document.createElement("div");
+  const name = document.createElement("dt");
+  const detail = document.createElement("dd");
+  setText(name, term);
+  setText(detail, value);
+  wrapper.append(name, detail);
+  list.append(wrapper);
+}
+
+function openAdjudicationList(card) {
+  const key = card.dataset.adjudicationCard;
+  const items = state.adjudicationLists[key] || [];
+  const label = card.querySelector("span").textContent || "검토 항목";
+  state.lastAdjudicationTrigger = card;
+  setText(elements.adjudicationDialogTitle, label);
+  elements.adjudicationList.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("li");
+    empty.className = "empty-state";
+    setText(empty, "해당 항목이 없습니다.");
+    elements.adjudicationList.append(empty);
+  } else {
+    items.forEach((item) => {
+      const row = document.createElement("li");
+      const text = document.createElement("h3");
+      const details = document.createElement("dl");
+      setText(text, item.text || item.plan_step || findingText(item));
+      detailRow(details, "상태", item.execution_status || ({accepted: "평가 채택", rejected: "평가 거부", unverified: "확인되지 않음"}[item.disposition] || "상태 확인 필요"));
+      detailRow(details, "사유", item.reason || "별도 사유 없음");
+      detailRow(details, "계획 단계", item.plan_step || item.text || "연결된 계획 단계 없음");
+      detailRow(details, "평가 주체/단계", [item.actor, item.stage].filter((value) => typeof value === "string" && value).join(" · ") || "해당 없음");
+      detailRow(details, "출처", sourceContext(item.source_ids));
+      row.append(text, details);
+      elements.adjudicationList.append(row);
+    });
+  }
+  elements.adjudicationDialog.showModal();
+  elements.closeAdjudicationDialog.focus();
+}
+
+let rejectionPopoverSequence = 0;
+
+function rejectionControl(item, visibleText) {
+  const wrapper = document.createElement("span");
+  wrapper.className = "rejected-finding";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "rejected-trigger";
+  trigger.setAttribute("aria-expanded", "false");
+  const popover = document.createElement("span");
+  const popoverId = `rejection-detail-${++rejectionPopoverSequence}`;
+  popover.id = popoverId;
+  popover.className = "rejection-popover";
+  popover.setAttribute("role", "tooltip");
+  trigger.setAttribute("aria-describedby", popoverId);
+  setText(trigger, visibleText);
+  setText(
+    popover,
+    `원문: ${findingText(item)}\n거부 사유: ${displayValue(item && item.reason)}\n평가: ${displayValue(item && item.actor)} · ${displayValue(item && item.stage)}\n출처: ${sourceContext(item && item.source_ids, state.sources)}`
+  );
+  trigger.addEventListener("click", () => {
+    const open = !wrapper.classList.contains("open");
+    wrapper.classList.toggle("open", open);
+    trigger.setAttribute("aria-expanded", String(open));
+  });
+  trigger.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      wrapper.classList.remove("open");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.focus();
+    }
+  });
+  wrapper.append(trigger, popover);
+  return wrapper;
+}
+
 function reportSection(name, title, items) {
   const section = document.createElement("section");
   section.className = `report-section report-section-${name.replaceAll("_", "-")}`;
@@ -426,20 +607,31 @@ function reportSection(name, title, items) {
   const heading = document.createElement("h3");
   setText(heading, title);
   section.append(heading);
+  const visibleItems = Array.isArray(items)
+    ? items.filter((item) => item && item.disposition !== "unverified") : [];
 
   if (name === "key_metrics") {
     const grid = document.createElement("div");
     grid.className = "metric-grid";
-    const metrics = Array.isArray(items) && items.length ? items : [{label: null, value: null, unavailable: true}];
-    metrics.forEach((metric) => {
+    if (!visibleItems.length) {
+      const empty = document.createElement("p");
+      empty.className = "section-empty";
+      setText(empty, "이 섹션에 표시할 채택 또는 거부 항목이 없습니다.");
+      grid.append(empty);
+    }
+    visibleItems.forEach((metric) => {
       const card = document.createElement("article");
       card.className = "metric-card";
-      card.classList.toggle("unavailable", !metric || metric.unavailable === true);
-      const label = document.createElement("p");
-      const value = document.createElement("strong");
-      setText(label, displayValue(metric && metric.label));
-      setText(value, displayValue(metric && metric.value));
-      card.append(label, value);
+      if (metric.disposition === "rejected") {
+        card.classList.add("rejected");
+        card.append(rejectionControl(metric, findingText(metric)));
+      } else {
+        const label = document.createElement("p");
+        const value = document.createElement("strong");
+        setText(label, displayValue(metric.label));
+        setText(value, displayValue(metric.value));
+        card.append(label, value);
+      }
       grid.append(card);
     });
     section.append(grid);
@@ -448,11 +640,20 @@ function reportSection(name, title, items) {
 
   const list = document.createElement("ul");
   list.className = "report-items";
-  const blocks = Array.isArray(items) && items.length ? items : [{text: null, unavailable: true}];
-  blocks.forEach((block) => {
+  if (!visibleItems.length) {
+    const empty = document.createElement("li");
+    empty.className = "section-empty";
+    setText(empty, "이 섹션에 표시할 채택 또는 거부 항목이 없습니다.");
+    list.append(empty);
+  }
+  visibleItems.forEach((block) => {
     const item = document.createElement("li");
-    item.classList.toggle("unavailable", !block || block.unavailable === true);
-    setText(item, displayValue(block && block.text));
+    if (block.disposition === "rejected") {
+      item.className = "rejected";
+      item.append(rejectionControl(block, findingText(block)));
+    } else {
+      setText(item, displayValue(block.text));
+    }
     list.append(item);
   });
   section.append(list);
@@ -484,6 +685,7 @@ function renderReport(report, sources) {
   state.report = report && typeof report === "object" ? report : null;
   state.sources = safeSources;
   elements.reportBody.classList.add(format === "A" ? "template-a" : "template-c");
+  elements.reportSummary.dataset.section = format === "C" ? "executive_summary" : "one_line_summary";
   if (format === "A") elements.reportMetadata.dataset.section = "metadata";
   setText(elements.reportEdition, format === "A" ? "EQUITY RESEARCH · FORMAT A" : "COMPREHENSIVE COMPANY REPORT · FORMAT C");
   setText(elements.reportCompany, displayValue(metadata.company));
@@ -491,9 +693,51 @@ function renderReport(report, sources) {
   setText(elements.reportDate, displayValue(metadata.report_date));
   setText(elements.reportModel, displayValue(metadata.verified_model));
 
+  const summary = report.one_line_summary && typeof report.one_line_summary === "object"
+    ? report.one_line_summary : null;
+  if (summary && summary.disposition === "accepted") {
+    setText(elements.reportSummaryText, displayValue(summary.text));
+  } else {
+    setText(elements.reportSummaryText, `${UNAVAILABLE_PREFIX} ${displayValue(summary && summary.reason)}`);
+    if (summary && summary.disposition === "rejected") {
+      elements.reportSummaryDetail.append(rejectionControl(summary, findingText(summary)));
+    }
+  }
+
+  if (format === "C") {
+    const executiveDetails = reportSection("executive_summary", "핵심 요약", sections.executive_summary);
+    executiveDetails.querySelector("h3").remove();
+    elements.reportSummaryDetail.append(...executiveDetails.childNodes);
+  }
+
   REPORT_SECTIONS[format].forEach(([name, title]) => {
+    if (format === "C" && name === "executive_summary") return;
     elements.reportSections.append(reportSection(name, title, sections[name]));
   });
+
+  const unverified = [
+    ...(summary && summary.disposition === "unverified" ? [{...summary, section: "one_line_summary"}] : []),
+    ...REPORT_SECTIONS[format].flatMap(([name]) => (
+      Array.isArray(sections[name])
+        ? sections[name].filter((item) => item && item.disposition === "unverified").map((item) => ({...item, section: name}))
+        : []
+    ))
+  ];
+  if (unverified.length) {
+    unverified.forEach((finding) => {
+      const item = document.createElement("li");
+      const claim = document.createElement("strong");
+      const details = document.createElement("span");
+      setText(claim, findingText(finding));
+      setText(
+        details,
+        `사유: ${displayValue(finding.reason)} · 계획 단계: ${displayValue(finding.plan_step)} · 평가: ${displayValue(finding.actor)} / ${displayValue(finding.stage)} · 출처: ${sourceContext(finding.source_ids, safeSources)}`
+      );
+      item.append(claim, details);
+      elements.unverifiedList.append(item);
+    });
+    show(elements.reportUnverified, true);
+  }
 
   if (safeSources.length) {
     safeSources.forEach((source) => {
@@ -614,6 +858,30 @@ elements.approve.addEventListener("click", async () => {
   catch (error) { showError(error.message); }
 });
 
+elements.adjudicationCards.addEventListener("click", (event) => {
+  const card = event.target.closest("button[data-adjudication-card]");
+  if (card) openAdjudicationList(card);
+});
+
+elements.closeAdjudicationDialog.addEventListener("click", () => elements.adjudicationDialog.close());
+elements.adjudicationDialog.addEventListener("close", () => {
+  if (state.lastAdjudicationTrigger) state.lastAdjudicationTrigger.focus();
+});
+elements.adjudicationDialog.addEventListener("cancel", () => {
+  if (state.lastAdjudicationTrigger) window.setTimeout(() => state.lastAdjudicationTrigger.focus(), 0);
+});
+
+elements.generateReport.addEventListener("click", async () => {
+  if (!state.researchId || !state.adjudication) return;
+  elements.generateReport.disabled = true;
+  try {
+    await api(`/api/research/${encodeURIComponent(state.researchId)}/generate-report`, {method: "POST"});
+  } catch (error) {
+    elements.generateReport.disabled = false;
+    showError(error.message);
+  }
+});
+
 elements.followup.addEventListener("input", () => { state.followupEditVersion += 1; });
 
 elements.followupForm.addEventListener("submit", async (event) => {
@@ -636,6 +904,7 @@ elements.followupForm.addEventListener("submit", async (event) => {
       state.toolLabels.clear();
   state.activityItems.clear();
       resetReportTemplate();
+      resetAdjudication();
       show(elements.reportPanel, false);
       show(elements.progressPanel, false);
       show(elements.planPanel, true);

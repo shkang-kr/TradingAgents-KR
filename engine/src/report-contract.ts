@@ -53,6 +53,15 @@ const nullableText = z.string().nullable();
 const planStepInput = z.string().trim().min(1);
 const metadataInputSchema = z.strictObject({ company: nullableText, ticker: nullableText });
 const blockInputSchema = z.strictObject({ text: nullableText, plan_step: planStepInput });
+const summaryTextInput = z.string().trim().min(1).max(240).refine(
+  (value) => {
+    if (/[\r\n]/u.test(value) || !/[가-힣]/u.test(value)) return false;
+    const prose = value.replace(/\[[^\]]+\]/gu, "").trim();
+    return (prose.match(/[.!?。！？]/gu) ?? []).length <= 1;
+  },
+  "one_line_summary must be one natural Korean sentence",
+);
+const summaryInputSchema = z.strictObject({ text: summaryTextInput.nullable(), plan_step: planStepInput });
 const metricInputSchema = z.strictObject({
   label: nullableText,
   value: nullableText,
@@ -63,6 +72,7 @@ const formatAInputSchema = z.strictObject({
   schema_version: z.literal(REPORT_SCHEMA_VERSION),
   format: z.literal("A"),
   metadata: metadataInputSchema,
+  one_line_summary: summaryInputSchema,
   sections: z.strictObject({
     key_metrics: z.array(metricInputSchema),
     investment_thesis: z.array(blockInputSchema),
@@ -75,6 +85,7 @@ const formatCInputSchema = z.strictObject({
   schema_version: z.literal(REPORT_SCHEMA_VERSION),
   format: z.literal("C"),
   metadata: metadataInputSchema,
+  one_line_summary: summaryInputSchema,
   sections: z.strictObject({
     executive_summary: z.array(blockInputSchema),
     company_business_model: z.array(blockInputSchema),
@@ -138,6 +149,7 @@ export type FormatAReport = {
   schema_version: 2;
   format: "A";
   metadata: ReportMetadata;
+  one_line_summary: ReportBlock;
   plan_execution: PlanExecution;
   sections: {
     key_metrics: ReportMetric[];
@@ -150,6 +162,7 @@ export type FormatCReport = {
   schema_version: 2;
   format: "C";
   metadata: ReportMetadata;
+  one_line_summary: ReportBlock;
   plan_execution: PlanExecution;
   sections: {
     executive_summary: ReportBlock[];
@@ -560,7 +573,7 @@ function metadata(
 }
 
 function reportItems(report: StructuredReport): Array<ReportBlock | ReportMetric> {
-  return Object.values(report.sections).flat() as Array<ReportBlock | ReportMetric>;
+  return [report.one_line_summary, ...Object.values(report.sections).flat()] as Array<ReportBlock | ReportMetric>;
 }
 
 function reportText(report: StructuredReport): string[] {
@@ -591,6 +604,15 @@ export function referencedSourceIds(report: StructuredReport): Set<string> {
 }
 
 function finalReportIsValid(report: StructuredReport, sources: readonly Source[]): boolean {
+  const summary = report.one_line_summary;
+  const summaryProse = summary.text.replace(/\[[^\]]+\]/gu, "").trim();
+  if (
+    summary.disposition === "accepted" &&
+    (
+      summary.text.length > 240 || /[\r\n]/u.test(summary.text) || !/[가-힣]/u.test(summary.text) ||
+      (summaryProse.match(/[.!?。！？]/gu) ?? []).length > 1
+    )
+  ) return false;
   const sourceNumbers = new Set(sources.map((source) => source.n));
   const sourceIds = new Set(sources.map((source) => source.id));
   if (sourceNumbers.size !== sources.length || sourceIds.size !== sources.length) return false;
@@ -630,6 +652,7 @@ export function fallbackReport(
       report_date: injected.reportDate,
       verified_model: safeUnicodeText(injected.verifiedModel),
     },
+    one_line_summary: normalizedBlock({ text: null, plan_step: fallbackPlan }, [], execution),
     plan_execution: execution,
   } as const;
   if (analysisType === "report") {
@@ -682,6 +705,7 @@ export function normalizeModelReport(
   const base = {
     schema_version: REPORT_SCHEMA_VERSION,
     metadata: metadata(input.metadata, injected, sources),
+    one_line_summary: normalizedBlock(input.one_line_summary, sources, execution),
     plan_execution: execution,
   } as const;
   let report: StructuredReport;
@@ -741,6 +765,9 @@ export function reportPlainText(report: StructuredReport): string {
     `티커: ${meta.ticker ?? UNAVAILABLE_TEXT}`,
     `기준일: ${meta.report_date}`,
     `검증 모델: ${meta.verified_model}`,
+    "",
+    "핵심 요약",
+    `- ${report.one_line_summary.disposition === "accepted" ? report.one_line_summary.text : `${UNAVAILABLE_PREFIX} ${report.one_line_summary.reason}`}`,
   ];
   for (const section of REPORT_SECTION_ORDER[report.format]) {
     lines.push("", SECTION_LABELS[section] ?? section);
@@ -829,6 +856,10 @@ export function deterministicReportFixture(
   const common = {
     schema_version: REPORT_SCHEMA_VERSION,
     metadata: { company: `NVIDIA [${filingEvidence}]`, ticker: "NVDA" },
+    one_line_summary: {
+      text: `${turnLabel} 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [${marketEvidence}, ${filingEvidence}]`,
+      plan_step: "보고서 구성",
+    },
   } as const;
   const raw = analysisType === "report"
     ? {

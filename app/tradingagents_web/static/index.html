@@ -22,7 +22,7 @@
     <section class="hero" id="research-view" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="eyebrow">INDEPENDENT MARKET INTELLIGENCE</p>
-        <h1 id="hero-title">미국 증권을<br>더 깊게 읽습니다.</h1>
+        <h1 id="hero-title">미국 증권을<br>심층 분석합니다.</h1>
         <p class="dek">종목이나 시장 질문을 입력하세요. TradingAgents가 조사 계획을 먼저 제안하고, 승인한 범위대로 분석합니다.</p>
       </div>
 
@@ -60,7 +60,7 @@
         <ol class="stage-list">
           <li data-stage="plan"><span>1</span><div><strong>조사 계획</strong><small>범위 확인과 수정</small></div></li>
           <li data-stage="run"><span>2</span><div><strong>에이전트 분석</strong><small>자료 수집과 종합</small></div></li>
-          <li data-stage="report"><span>3</span><div><strong>리서치 보고서</strong><small>본문과 인용</small></div></li>
+          <li data-stage="report"><span>3</span><div><strong>검토 및 보고서</strong><small>판정 확인과 보고서 생성</small></div></li>
         </ol>
         <button class="secondary cancel hidden" id="cancel-turn" type="button">현재 분석 중지</button>
       </aside>
@@ -95,6 +95,32 @@
           <ul class="progress-list" id="progress-list" aria-live="polite"></ul>
         </section>
 
+        <section class="adjudication hidden" id="adjudication-panel" aria-labelledby="adjudication-title">
+          <header class="adjudication-heading">
+            <div>
+              <p class="eyebrow">RESEARCH REVIEW</p>
+              <h3 id="adjudication-title" tabindex="-1">리서치 검토가 완료되었습니다</h3>
+              <p>조사 실행 결과와 근거 평가를 확인한 뒤 보고서를 생성하세요. 이전의 APPROVED 표시는 코드 검토 승인으로, 모든 조사 결과의 채택을 뜻하지 않습니다.</p>
+            </div>
+          </header>
+          <div class="adjudication-flow" aria-label="승인된 계획에서 보고서 준비까지의 흐름">
+            <span>승인된 계획</span><b aria-hidden="true">→</b><span>리서치 실행</span><b aria-hidden="true">→</b><span>근거 평가</span><b aria-hidden="true">→</b><span>보고서 준비</span>
+            <p><span aria-hidden="true">↘</span> 실패·제한·건너뜀</p>
+            <p><span aria-hidden="true">↘</span> 평가 거부·확인되지 않음</p>
+          </div>
+          <div class="adjudication-cards" id="adjudication-cards">
+            <button type="button" data-adjudication-card="approved"><span>승인된 계획</span><strong>0</strong></button>
+            <button type="button" data-adjudication-card="completed"><span>조사 완료</span><strong>0</strong></button>
+            <button type="button" data-adjudication-card="exceptions"><span>조사 실패/제한/건너뜀</span><strong>0</strong></button>
+            <button type="button" data-adjudication-card="accepted"><span>평가 채택</span><strong>0</strong></button>
+            <button type="button" data-adjudication-card="rejected"><span>평가 거부</span><strong>0</strong></button>
+            <button type="button" data-adjudication-card="unverified"><span>확인되지 않음</span><strong>0</strong><small>해당 항목 없음</small></button>
+          </div>
+          <div class="adjudication-actions">
+            <button class="primary" id="generate-report" type="button">종합 보고서 생성</button>
+          </div>
+        </section>
+
         <article class="report hidden" id="report-panel" aria-labelledby="report-title">
           <header class="report-heading">
             <div><p class="eyebrow">RESEARCH REPORT</p><h2 id="report-title" tabindex="-1">종합 분석</h2></div>
@@ -112,7 +138,16 @@
                 <div><dt>검증 모델</dt><dd id="report-model"></dd></div>
               </dl>
             </header>
+            <section class="report-section one-line-summary" id="report-summary" data-section="one_line_summary" aria-labelledby="report-summary-title">
+              <h3 id="report-summary-title">핵심 요약</h3>
+              <strong id="report-summary-text"></strong>
+              <div id="report-summary-detail"></div>
+            </section>
             <div id="report-sections"></div>
+            <section class="report-section unverified-section hidden" id="report-unverified" data-section="unverified" aria-labelledby="unverified-title">
+              <h3 id="unverified-title">확인되지 않은 항목</h3>
+              <ul class="report-items" id="unverified-list"></ul>
+            </section>
             <section class="sources report-section" id="report-sources" data-section="sources" aria-labelledby="sources-title">
               <h3 id="sources-title">Sources</h3>
               <ol id="source-list"></ol>
@@ -128,6 +163,14 @@
       </div>
     </section>
   </main>
+
+  <dialog id="adjudication-dialog" aria-labelledby="adjudication-dialog-title">
+    <div class="adjudication-dialog-heading">
+      <h2 id="adjudication-dialog-title">검토 항목</h2>
+      <button type="button" id="close-adjudication-dialog" aria-label="검토 항목 닫기">×</button>
+    </div>
+    <ul id="adjudication-list"></ul>
+  </dialog>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
     <form method="dialog" class="dialog-close"><button type="submit" aria-label="설정 닫기">×</button></form>

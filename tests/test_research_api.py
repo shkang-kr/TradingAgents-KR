@@ -70,6 +70,14 @@ def wait_for_state(client: TestClient, research_id: str, expected: str) -> dict:
     raise AssertionError(f"research did not reach {expected}")
 
 
+def generate_report(client: TestClient, research_id: str) -> None:
+    wait_for_state(client, research_id, "adjudication_ready")
+    response = client.post(f"/api/research/{research_id}/generate-report", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["report_ready"] is True
+    wait_for_state(client, research_id, "ready_for_followup")
+
+
 def stream_payloads(client: TestClient, research_id: str, **kwargs) -> list[dict]:
     response = client.get(f"/api/research/{research_id}/events", params={"once": "true", **kwargs})
     assert response.status_code == 200
@@ -110,14 +118,18 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
 
         response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
         assert response.status_code == 202
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
         events = stream_payloads(client, research_id)
-        completed = [item["event"] for item in events if item.get("event", {}).get("type") == "turn.completed"]
-        assert completed[-1]["sources"][0]["source"] == "javascript:alert(1)"
-        assert completed[-1]["answer"].endswith("[1]")
-        assert "[e1]" not in completed[-1]["answer"]
-        assert completed[-1]["report"]["format"] == "C"
-        assert list(completed[-1]["report"]["sections"]) == [
+        assert not any(
+            item.get("event", {}).get("type") == "turn.completed"
+            and "report" in item.get("event", {})
+            for item in events
+        )
+        report_state = events[-1]
+        assert report_state["state"] == "ready_for_followup"
+        assert report_state["sources"][0]["source"] == "javascript:alert(1)"
+        assert report_state["report"]["format"] == "C"
+        assert list(report_state["report"]["sections"]) == [
             "executive_summary",
             "company_business_model",
             "industry_competition",
@@ -147,10 +159,13 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         assert research.answer is None
         assert research.report is None
         assert research.sources == []
+        assert research.adjudication is None
+        assert research.adjudication_ready is False
+        assert research.report_ready is False
 
         response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
         assert response.status_code == 202
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
         pdf = client.get(f"/api/research/{research_id}/pdf")
         assert pdf.status_code == 200
         assert "tradingagents-report-20260103-" in pdf.headers["content-disposition"]
@@ -197,12 +212,55 @@ def test_approval_completion_waits_for_engine_settlement(monkeypatch, tmp_path: 
         finally:
             engine.settle_gate.set()
 
-        wait_for_state(client, research_id, "ready_for_followup")
+        wait_for_state(client, research_id, "adjudication_ready")
         settled = stream_payloads(client, research_id, after=cursor)
-        completions = [item for item in settled if item.get("event", {}).get("type") == "turn.completed"]
-        assert len(completions) == 1
-        assert settled[-1]["state"] == "ready_for_followup"
+        assert not any(item.get("event", {}).get("type") == "turn.completed" for item in settled)
+        assert settled[-1]["state"] == "adjudication_ready"
+        assert settled[-1]["adjudication_ready"] is True
+        assert settled[-1]["report_ready"] is False
+        assert "report" not in settled[-1]
         assert all(step["status"] in {"done", "skipped"} for step in settled[-1]["plan_steps"])
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        generate_report(client, research_id)
+
+
+def test_mixed_adjudication_is_ready_before_report_and_uses_actual_events(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.mixed_plan_outcomes = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        status = wait_for_state(client, research_id, "adjudication_ready")
+        assert status["adjudication_ready"] is True
+        assert status["report_ready"] is False
+        final = stream_payloads(client, research_id)[-1]
+        assert final["state"] == "adjudication_ready"
+        assert "report" not in final and "sources" not in final
+        execution = final["adjudication"]["plan_execution"]
+        assert {name: len(execution[name]) for name in execution} == {
+            "approved_plan": 4,
+            "completed_steps": 3,
+            "failed_steps": 1,
+            "capped_steps": 1,
+            "skipped_steps": 1,
+        }
+        findings = final["adjudication"]["findings"]
+        assert {
+            disposition: sum(item["disposition"] == disposition for item in findings)
+            for disposition in ("accepted", "rejected", "unverified")
+        } == {"accepted": 8, "rejected": 1, "unverified": 2}
+        assert any(item["original_text"] == "영업이익은 900% 증가했습니다." for item in findings)
+        assert all(item["reason"] and item["actor"] and item["stage"] for item in findings)
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        assert client.post(
+            f"/api/research/{research_id}/follow-up",
+            json={"question": "아직 후속 질문 불가"},
+            headers=HEADERS,
+        ).status_code == 409
+        generate_report(client, research_id)
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 200
 
 
 def test_unsettled_plan_steps_are_explicitly_skipped(monkeypatch, tmp_path: Path) -> None:
@@ -213,10 +271,13 @@ def test_unsettled_plan_steps_are_explicitly_skipped(monkeypatch, tmp_path: Path
         research_id = start(client)
         wait_for_state(client, research_id, "awaiting_approval")
         client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
         final = stream_payloads(client, research_id)[-1]
         assert [step["status"] for step in final["plan_steps"]] == ["skipped", "skipped"]
-        assert all(step["reason"] == "완료 확인되지 않음" for step in final["plan_steps"])
+        assert all(
+            step["reason"] == "완료 여부를 확인할 수 없어 건너뛰었습니다."
+            for step in final["plan_steps"]
+        )
 
 
 def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path) -> None:
@@ -237,7 +298,7 @@ def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path)
         assert replayed == [ids[-1]]
 
         client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
         client.post(
             f"/api/research/{research_id}/follow-up",
             json={"question": "중지 대기"},
@@ -250,7 +311,13 @@ def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path)
             )
             research.next_event_id += 1
         replay = stream_payloads(client, research_id, after=1)
-        assert replay[0] == {"type": "web.state", "state": "running", "phase": "plan"}
+        assert replay[0] == {
+            "type": "web.state",
+            "state": "running",
+            "phase": "plan",
+            "adjudication_ready": False,
+            "report_ready": False,
+        }
         assert research.report is None
         response = client.post(
             f"/api/research/{research_id}/follow-up",
@@ -398,7 +465,7 @@ def test_captured_failure_fixture_replays_through_api_and_pdf(monkeypatch, tmp_p
         research_id = start(client, analysis_type=fixture["analysis_type"])
         wait_for_state(client, research_id, "awaiting_approval")
         client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
 
         research = client.app.state.research_manager.researches[research_id]
         assert research.report == fixture["normalized_report"]
@@ -416,20 +483,13 @@ def test_captured_failure_fixture_replays_through_api_and_pdf(monkeypatch, tmp_p
         approval_events = [
             item["event"] for item in events
             if item.get("event", {}).get("type") in {
-                "plan.updated", "notice", "agent.capped", "turn.completed"
+                "plan.updated", "notice", "agent.capped"
             }
         ]
-        final_plan_index = max(
-            index for index, event in enumerate(approval_events)
-            if event["type"] == "plan.updated" and all(
-                step["status"] == "done" for step in event["steps"]
-            )
+        assert any(
+            event["type"] == "plan.updated" and all(step["status"] == "done" for step in event["steps"])
+            for event in approval_events
         )
-        completion_index = next(
-            index for index, event in enumerate(approval_events)
-            if event["type"] == "turn.completed" and "report" in event
-        )
-        assert final_plan_index < completion_index
         assert any(event["type"] == "notice" and event.get("code") == "cap_steps" for event in approval_events)
         assert any(event["type"] == "agent.capped" for event in approval_events)
         final = events[-1]
@@ -457,7 +517,7 @@ def test_progress_events_replace_lone_surrogates_and_replay_valid_unicode(monkey
         research_id = start(client)
         wait_for_state(client, research_id, "awaiting_approval")
         client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
         events = stream_payloads(client, research_id)
         summaries = [
             item["event"]["summary"]
@@ -467,7 +527,7 @@ def test_progress_events_replace_lone_surrogates_and_replay_valid_unicode(monkey
         assert summaries == ["완료 😀 �"]
         calls = [item["event"] for item in events if item.get("event", {}).get("type") == "tool.called"]
         assert calls[0]["args"] == {"�": "😀"}
-        assert any(item.get("event", {}).get("report") for item in events)
+        assert any(item.get("report") for item in events if item.get("state") == "ready_for_followup")
         replay = stream_payloads(client, research_id, after=0)
         assert any(item.get("event", {}).get("summary") == "완료 😀 �" for item in replay)
 
@@ -500,7 +560,7 @@ def test_verified_model_and_closed_analysis_type_are_enforced(monkeypatch, tmp_p
         assert engine.calls[0]["analysis_type"] == "report"
         response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
         assert response.status_code == 202
-        wait_for_state(client, research_id, "ready_for_followup")
+        generate_report(client, research_id)
         research = client.app.state.research_manager.researches[research_id]
         assert research.report["format"] == "A"
         assert list(research.report["sections"]) == [
@@ -622,6 +682,12 @@ def test_report_contract_rejects_ambiguous_sources_dates_and_invalid_adjudicatio
     bad_reason["sections"]["investment_thesis"][0]["reason"] = "accepted"
     with pytest.raises(ReportContractError, match="평가 사유"):
         validate_structured_report(bad_reason, sources=[source], analysis_type="report")
+
+    bad_summary = copy.deepcopy(report)
+    bad_summary["one_line_summary"]["text"] = "첫 문장입니다. 둘째 문장입니다. [1]"
+    bad_summary["one_line_summary"]["original_text"] = "첫 문장입니다. 둘째 문장입니다. [e1]"
+    with pytest.raises(ReportContractError, match="한 줄 요약"):
+        validate_structured_report(bad_summary, sources=[source], analysis_type="report")
 
     bad_step = copy.deepcopy(report)
     bad_step["sections"]["investment_thesis"][0]["plan_step_id"] = "plan-step-99"

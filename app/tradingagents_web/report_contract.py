@@ -95,7 +95,7 @@ def validate_structured_report(
     analysis_type: str | None = None,
     verified_model: str | None = None,
 ) -> dict[str, Any]:
-    required = {"schema_version", "format", "metadata", "plan_execution", "sections"}
+    required = {"schema_version", "format", "metadata", "one_line_summary", "plan_execution", "sections"}
     if not isinstance(value, dict) or set(value) != required:
         raise ReportContractError("보고서 형식이 올바르지 않습니다")
     if value["schema_version"] != REPORT_SCHEMA_VERSION or isinstance(value["schema_version"], bool):
@@ -109,6 +109,8 @@ def validate_structured_report(
     _validate_metadata(value["metadata"], verified_model)
     approved = _validate_plan_execution(value["plan_execution"])
     source_numbers, source_ids = _validate_sources(sources)
+    _validate_block(value["one_line_summary"], approved, source_ids)
+    _validate_one_line_summary(value["one_line_summary"])
 
     sections = value["sections"]
     order = REPORT_SECTION_ORDER[report_format]
@@ -287,6 +289,24 @@ def _validate_block(value: Any, approved: dict[str, str], source_ids: set[str]) 
     _validate_finding_common(value, approved, source_ids)
 
 
+def _validate_one_line_summary(value: dict[str, Any]) -> None:
+    original = value["original_text"]
+    if isinstance(original, str) and (len(original) > 240 or "\n" in original or "\r" in original):
+        raise ReportContractError("한 줄 요약 형식이 올바르지 않습니다")
+    if value["disposition"] == "accepted":
+        text = value["text"]
+        prose = _BRACKET.sub("", text).strip()
+        sentence_marks = re.findall(r"[.!?。！？]", prose)
+        if (
+            len(text) > 240
+            or "\n" in text
+            or "\r" in text
+            or _KOREAN.search(text) is None
+            or len(sentence_marks) > 1
+        ):
+            raise ReportContractError("한 줄 요약 형식이 올바르지 않습니다")
+
+
 def _validate_metric(value: Any, approved: dict[str, str], source_ids: set[str]) -> None:
     fields = _FINDING_COMMON | {"label", "value", "original_label", "original_value"}
     if not isinstance(value, dict) or set(value) != fields:
@@ -392,6 +412,9 @@ def _validate_text_quantitative_evidence(
 
 
 def _validate_accepted_content(value: dict[str, Any], source_numbers: set[int]) -> None:
+    summary = value["one_line_summary"]
+    if summary["disposition"] == "accepted":
+        _validate_text_quantitative_evidence(summary["text"], source_numbers, strict_numeric=False)
     report_format = value["format"]
     for section_name, items in value["sections"].items():
         for item in items:
@@ -412,6 +435,9 @@ def _metadata_text(value: dict[str, Any]):  # type: ignore[no-untyped-def]
 
 
 def _accepted_report_text(value: dict[str, Any]):  # type: ignore[no-untyped-def]
+    summary = value["one_line_summary"]
+    if summary["disposition"] == "accepted":
+        yield summary["text"]
     for items in value["sections"].values():
         for item in items:
             if item["disposition"] != "accepted":
