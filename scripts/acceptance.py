@@ -512,8 +512,12 @@ def drive_report(page: Page, case: dict[str, Any], pdf_path: Path) -> None:
 
     page.locator("#approve-plan").click()
     browser_citations = assert_browser_report(page, case, "followup")
-    if page.locator("#progress-list li").count() != 5:
+    if page.locator("#progress-list li").count() != 3:
         raise AssertionError("follow-up progress contains mixed turn entries")
+    if page.locator("#progress-list li[data-status='done']").count() != 3:
+        raise AssertionError("follow-up activity did not settle")
+    if page.locator("#progress-plan-list li[data-status='done']").count() != 2:
+        raise AssertionError("follow-up approved plan did not settle")
     with page.expect_download() as download_info:
         page.locator("#pdf-button").click()
     download_info.value.save_as(pdf_path)
