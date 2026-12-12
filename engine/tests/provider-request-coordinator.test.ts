@@ -261,6 +261,56 @@ describe("fair sharing and private same-host state", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(900);
   });
 
+  test("removes a cancelled ticket after cross-process lock contention", async () => {
+    const dataDir = await temp();
+    const child = fileURLToPath(new URL("./helpers/provider-request-coordinator-child.ts", import.meta.url));
+    const childIdentity = await buildQuotaIdentity({
+      dataDir,
+      provider: "tauric",
+      origin: "https://api.tauric.example",
+      rawKey: "fixture-child-key-never-print",
+    });
+    const configured = policy({
+      targetRequestsPerMinute: 1,
+      windowMs: 1_000,
+      minSpacingMs: 0,
+      maxRetries: 0,
+      requiredMaxWaitMs: 5_000,
+      requestTimeoutMs: 50,
+    });
+    const coordinator = new ProviderRequestCoordinator({ dataDir, identity: childIdentity, policy: configured });
+    await coordinator.dispatch(request("seed"), async () => ({ ok: true as const, value: 1 }));
+
+    const abort = new AbortController();
+    const waiting = coordinator.dispatch(
+      { ...request("cancelled-lane"), scope: { lane: "cancelled-lane", signal: abort.signal } },
+      async () => ({ ok: true as const, value: 2 }),
+    );
+    await waitFor(async () => (await coordinator.store.inspect())?.tickets.length === 1);
+
+    const holder = Bun.spawn([process.execPath, child, dataDir, "hold-lock", "300"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    await waitFor(async () => {
+      try {
+        return (await fs.readFile(join(dataDir, "coordination-lock-held"), "utf8")).trim() === "ready";
+      } catch {
+        return false;
+      }
+    });
+    abort.abort();
+    const cancelled = await waiting;
+    expect(cancelled.terminalResult).toBe("cancelled");
+    const stderr = await new Response(holder.stderr).text();
+    expect(await holder.exited, stderr).toBe(0);
+    expect((await coordinator.store.inspect())?.tickets).toHaveLength(0);
+
+    const next = await coordinator.dispatch(request("next-lane"), async () => ({ ok: true as const, value: 3 }));
+    expect(next.terminalResult).toBe("success");
+    expect((await coordinator.store.inspect())?.tickets).toHaveLength(0);
+  });
+
   test("recovers dead-process tickets and a stale lock without discarding dispatch history", async () => {
     const dataDir = await temp();
     const clock = new FakeClock(10_000);

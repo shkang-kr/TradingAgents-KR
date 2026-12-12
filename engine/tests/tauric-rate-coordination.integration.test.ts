@@ -133,7 +133,7 @@ describe("Tauric physical request coordination", () => {
       return calls === 1
         ? Response.json(
             { error: { code: "rate_limit_exceeded", message: "limited", retry: "later" } },
-            { status: 429, headers: { "Retry-After": "0.02" } },
+            { status: 429, headers: { "Retry-After": "0.2" } },
           )
         : Response.json(account);
     });

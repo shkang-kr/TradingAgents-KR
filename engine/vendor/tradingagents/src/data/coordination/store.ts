@@ -19,6 +19,7 @@ import type {
 const PROCESS_MARKER = randomBytes(12).toString("hex");
 const MAX_DISPATCHES = 2_048;
 const MAX_PROCESSES = 256;
+const TICKET_CLEANUP_TIMEOUT_MS = 1_000;
 
 export class CoordinationStateError extends Error {
   override readonly name = "CoordinationStateError";
@@ -126,12 +127,19 @@ export class SharedCoordinationStore {
   }
 
   async removeTicket(ticketId: string, policy: CoordinationPolicy): Promise<void> {
-    const transaction = await this.transaction(policy, (state, now) => {
-      touchProcess(state, now);
-      cleanState(state, now, policy);
-      state.tickets = state.tickets.filter((item) => item.id !== ticketId);
-    });
-    if (transaction.busy) return;
+    const cleanupDeadline = this.runtime.clock.monotonicNow() + TICKET_CLEANUP_TIMEOUT_MS;
+    while (true) {
+      const transaction = await this.transaction(policy, (state, now) => {
+        touchProcess(state, now);
+        cleanState(state, now, policy);
+        state.tickets = state.tickets.filter((item) => item.id !== ticketId);
+      });
+      if (!transaction.busy) return;
+      const remaining = cleanupDeadline - this.runtime.clock.monotonicNow();
+      if (remaining <= 0)
+        throw new CoordinationStateError("provider coordination ticket cleanup timed out");
+      await this.runtime.clock.sleep(Math.min(lockPoll(this.runtime), remaining));
+    }
   }
 
   async inspect(): Promise<SharedQuotaState | undefined> {
