@@ -319,23 +319,6 @@ def test_delayed_terminal_events_keep_starting_plan_step(monkeypatch, tmp_path: 
         assert execution["capped_steps"][0]["detail"] == "Equity Research"
 
 
-def test_unsettled_plan_steps_are_explicitly_skipped(monkeypatch, tmp_path: Path) -> None:
-    engine = FixtureEngine()
-    engine.leave_plan_pending = True
-    with configured_client(monkeypatch, tmp_path, engine) as client:
-        client.get("/")
-        research_id = start(client)
-        wait_for_state(client, research_id, "awaiting_approval")
-        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
-        generate_report(client, research_id)
-        final = stream_payloads(client, research_id)[-1]
-        assert [step["status"] for step in final["plan_steps"]] == ["skipped", "skipped"]
-        assert all(
-            step["reason"] == "완료 여부를 확인할 수 없어 건너뛰었습니다."
-            for step in final["plan_steps"]
-        )
-
-
 def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path) -> None:
     engine = FixtureEngine()
     with configured_client(monkeypatch, tmp_path, engine) as client:

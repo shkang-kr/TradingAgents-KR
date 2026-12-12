@@ -15,6 +15,7 @@ export const UNAVAILABLE_REASONS = {
 export const UNAVAILABLE_TEXT = `${UNAVAILABLE_PREFIX} ${UNAVAILABLE_REASONS.missing}`;
 export const ADJUDICATION_ACTOR = "계약 검증기" as const;
 export const ADJUDICATION_STAGE = "근거 및 인용 평가" as const;
+export const UNCONFIRMED_PLAN_STEP_REASON = "완료 여부를 확인할 수 없어 건너뛰었습니다." as const;
 export const ADJUDICATION_REASONS = {
   accepted: "근거와 인용 형식을 확인했습니다.",
   citation: "인용 형식이 올바르지 않거나 출처를 확인할 수 없어 평가에서 제외했습니다.",
@@ -326,11 +327,13 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
     if (!reference) return;
     if (step.status === "done") {
       completed_steps.push(outcome(reference, step.text, null, "조사 에이전트", "리서치 실행"));
-    } else if (step.status === "skipped") {
+    } else if (["skipped", "pending", "active"].includes(step.status)) {
       skipped_steps.push(outcome(
         reference,
         step.text,
-        "계획 실행 중 이 단계를 건너뛰었습니다.",
+        step.status === "skipped"
+          ? "계획 실행 중 이 단계를 건너뛰었습니다."
+          : UNCONFIRMED_PLAN_STEP_REASON,
         "조사 에이전트",
         "리서치 실행",
       ));
@@ -893,7 +896,7 @@ export function deterministicExecutionEvents(): TraceEvent[] {
       model: "deterministic-self-test",
     },
     { type: "agent.capped", cap: "steps" },
-    plan(["done", "done", "skipped", "done"]),
+    plan(["done", "done", "pending", "done"]),
   ];
 }
 

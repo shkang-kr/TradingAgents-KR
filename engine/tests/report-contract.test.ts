@@ -11,6 +11,7 @@ import {
   ADJUDICATION_STAGE,
   DETERMINISTIC_SOURCE,
   REPORT_SECTION_ORDER,
+  UNCONFIRMED_PLAN_STEP_REASON,
   derivePlanExecution,
   deterministicExecutionEvents,
   deterministicReportFixture,
@@ -107,7 +108,10 @@ describe("schema-v2 adjudication contract", () => {
       reason: "조사 도구가 결과를 반환하지 못했습니다.",
     });
     expect(execution.capped_steps[0]?.reason).toContain("실행 한도");
-    expect(execution.skipped_steps[0]?.plan_step).toBe("가치 평가");
+    expect(execution.skipped_steps[0]).toMatchObject({
+      plan_step: "가치 평가",
+      reason: "계획 실행 중 이 단계를 건너뛰었습니다.",
+    });
   });
 
   test("keeps delayed terminal outcomes on their originating plan step", () => {
@@ -146,6 +150,11 @@ describe("schema-v2 adjudication contract", () => {
     expect(execution.capped_steps[0]).toMatchObject({
       plan_step_id: "plan-step-2", plan_step: "둘째 단계", detail: "Risk Analysis",
     });
+    expect(execution.skipped_steps).toEqual([
+      expect.objectContaining({
+        plan_step_id: "plan-step-3", plan_step: "셋째 단계", reason: UNCONFIRMED_PLAN_STEP_REASON,
+      }),
+    ]);
   });
 
   test("does not allow the model to author a disposition or execution verdict", () => {

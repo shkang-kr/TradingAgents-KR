@@ -23,7 +23,7 @@ from tradingagents_web.report_contract import (
     UNAVAILABLE_TEXT,
     validate_structured_report,
 )
-from tradingagents_web.research import ResearchManager
+from tradingagents_web.research import UNCONFIRMED_PLAN_STEP_REASON, ResearchManager
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engine" / "dist-bin" / "tradingagents-web-engine"
@@ -85,7 +85,21 @@ def test_deterministic_subprocess_reaches_dashboard_and_report_gate(monkeypatch,
         assert research.adjudication_ready is True
         assert research.report_ready is False
         assert research.adjudication is not None
+        assert research.report is not None
         assert research.adjudication["plan_execution"] == research.report["plan_execution"]
+        skipped = research.adjudication["plan_execution"]["skipped_steps"]
+        assert skipped == [
+            {
+                "plan_step_id": "plan-step-3",
+                "plan_step": "가치 평가",
+                "detail": "가치 평가",
+                "reason": UNCONFIRMED_PLAN_STEP_REASON,
+                "actor": "조사 에이전트",
+                "stage": "리서치 실행",
+            }
+        ]
+        assert research.plan_steps[2]["status"] == "skipped"
+        assert research.plan_steps[2]["reason"] == UNCONFIRMED_PLAN_STEP_REASON
         assert [step["id"] for step in research.plan_steps] == [
             f"plan-step-{index}" for index in range(1, 5)
         ]

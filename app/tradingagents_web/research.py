@@ -17,6 +17,7 @@ from .bridge import BridgeError
 from .report_contract import ReportContractError, validate_structured_report
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
+UNCONFIRMED_PLAN_STEP_REASON = "완료 여부를 확인할 수 없어 건너뛰었습니다."
 
 
 def _utf8_safe(value: Any) -> Any:
@@ -361,7 +362,7 @@ class ResearchManager:
                     {
                         **step,
                         **(
-                            {"status": "skipped", "reason": "완료 여부를 확인할 수 없어 건너뛰었습니다."}
+                            {"status": "skipped", "reason": UNCONFIRMED_PLAN_STEP_REASON}
                             if step.get("status") in {"pending", "active"}
                             else {}
                         ),
@@ -490,7 +491,11 @@ class ResearchManager:
                     outcome(
                         identifier,
                         detail=by_id[identifier],
-                        reason="계획 실행 중 이 단계를 건너뛰었습니다.",
+                        reason=(
+                            UNCONFIRMED_PLAN_STEP_REASON
+                            if step.get("reason") == UNCONFIRMED_PLAN_STEP_REASON
+                            else "계획 실행 중 이 단계를 건너뛰었습니다."
+                        ),
                         actor="조사 에이전트",
                     )
                 )

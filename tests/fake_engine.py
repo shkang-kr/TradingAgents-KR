@@ -67,19 +67,6 @@ def plan_execution_fixture(plan_texts: list[str], *, mixed: bool = False) -> dic
     }
 
 
-def skipped_plan_execution_fixture(plan_texts: list[str]) -> dict[str, Any]:
-    execution = plan_execution_fixture(plan_texts)
-    execution["skipped_steps"] = [
-        {
-            **outcome,
-            "reason": "계획 실행 중 이 단계를 건너뛰었습니다.",
-        }
-        for outcome in execution["completed_steps"]
-    ]
-    execution["completed_steps"] = []
-    return execution
-
-
 def structured_report_fixture(
     analysis_type: str,
     model: str,
@@ -189,7 +176,6 @@ class FixtureEngine:
         self.omit_approval_completion = False
         self.omit_agent_completion = False
         self.omit_tool_completion = False
-        self.leave_plan_pending = False
         self.mixed_plan_outcomes = False
         self.delay_terminal_events = False
         self.change_plan_after_approval = False
@@ -471,13 +457,9 @@ class FixtureEngine:
                             "steps": [
                                 {
                                     "text": text,
-                                    "status": ("active" if index == 0 else "pending")
-                                    if self.leave_plan_pending
-                                    else "done",
+                                    "status": "done",
                                 }
-                                for index, text in enumerate(
-                                    step["text"] for step in self.last_plan_steps
-                                )
+                                for text in (step["text"] for step in self.last_plan_steps)
                             ],
                         },
                     )
@@ -522,11 +504,7 @@ class FixtureEngine:
                         },
                     )
                 )
-            if self.leave_plan_pending:
-                report["plan_execution"] = skipped_plan_execution_fixture(
-                    [step["text"] for step in self.last_plan_steps]
-                )
-            elif self.mixed_plan_outcomes:
+            if self.mixed_plan_outcomes:
                 report["plan_execution"] = plan_execution_fixture(
                     [step["text"] for step in self.last_plan_steps],
                     mixed=True,

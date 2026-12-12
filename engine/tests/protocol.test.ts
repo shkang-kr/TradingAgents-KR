@@ -18,6 +18,12 @@ describe("deterministic bridge self-test", () => {
     expect(approved?.event).toHaveProperty("report.plan_execution.failed_steps.length", 1);
     expect(approved?.event).toHaveProperty("report.plan_execution.capped_steps.length", 1);
     expect(approved?.event).toHaveProperty("report.plan_execution.skipped_steps.length", 1);
+    expect(approved?.event).toHaveProperty(
+      "report.plan_execution.skipped_steps.0.reason",
+      "완료 여부를 확인할 수 없어 건너뛰었습니다.",
+    );
+    const finalPlan = events.filter((item) => item.event.type === "plan.updated").at(-1);
+    expect(finalPlan?.event).toHaveProperty("steps.2.status", "pending");
   });
 
   test("carries raw schema-v2 output intent and Korean guidance into the engine", () => {
