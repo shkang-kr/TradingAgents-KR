@@ -374,10 +374,11 @@ def assert_browser_report(page: Page, case: dict[str, Any], turn: str) -> list[s
     if actual_sources != expected_sources:
         raise AssertionError(f"wrong browser source order or provenance: {actual_sources}")
     section_expectations = {
-        "metadata": ["NVIDIA [2]", "NVDA", report_date, VERIFIED_MODEL],
         **case[f"{turn}_sections"],
         "sources": expected_sources,
     }
+    if "metadata" in case["browser_sections"]:
+        section_expectations["metadata"] = ["NVIDIA [2]", "NVDA", report_date, VERIFIED_MODEL]
     section_texts = {
         name: page.locator(f"#report-body [data-section='{name}']").text_content() or ""
         for name in case["browser_sections"]
