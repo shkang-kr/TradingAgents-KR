@@ -1,0 +1,102 @@
+{
+  "schema_version": 2,
+  "sources": [
+    {
+      "n": 1,
+      "id": "e1",
+      "tool": "price_history",
+      "label": "NVDA 시장 자료",
+      "subject": "NVDA-US",
+      "source": "fixture-market",
+      "asOf": "2026-01-02"
+    },
+    {
+      "n": 2,
+      "id": "e2",
+      "tool": "filings",
+      "label": "NVIDIA 공시",
+      "subject": "NVIDIA-FILING",
+      "source": "fixture-filing",
+      "asOf": "2026-01-02"
+    }
+  ],
+  "execution_events": [
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "시장 자료 수집", "status": "active"},
+        {"text": "공시와 재무 검토", "status": "pending"},
+        {"text": "가치 평가", "status": "pending"},
+        {"text": "보고서 구성", "status": "pending"}
+      ]
+    },
+    {"type": "tool.called", "call": "call-failed", "name": "news", "label": "뉴스 검색"},
+    {"type": "tool.failed", "call": "call-failed", "error": {"kind": "data_no_data", "message": "자료 없음"}},
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "시장 자료 수집", "status": "done"},
+        {"text": "공시와 재무 검토", "status": "active"},
+        {"text": "가치 평가", "status": "pending"},
+        {"text": "보고서 구성", "status": "pending"}
+      ]
+    },
+    {"type": "agent.capped", "cap": "steps"},
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "시장 자료 수집", "status": "done"},
+        {"text": "공시와 재무 검토", "status": "done"},
+        {"text": "가치 평가", "status": "skipped"},
+        {"text": "보고서 구성", "status": "done"}
+      ]
+    }
+  ],
+  "raw_reports": {
+    "A": {
+      "schema_version": 2,
+      "format": "A",
+      "metadata": {"company": "NVIDIA [e2]", "ticker": "NVDA"},
+      "sections": {
+        "key_metrics": [
+          {"label": "검증 주가", "value": "100달러 [e1]", "plan_step": "시장 자료 수집"}
+        ],
+        "investment_thesis": [
+          {"text": "검증된 투자 논지입니다. [e1, e2]", "plan_step": "보고서 구성"}
+        ],
+        "upside_factors": [
+          {"text": "매출은 900% 증가했습니다.", "plan_step": "공시와 재무 검토"}
+        ],
+        "key_risks": [
+          {"text": "공식 전망 자료를 확보하지 못했습니다.", "plan_step": "가치 평가"}
+        ]
+      }
+    },
+    "C": {
+      "schema_version": 2,
+      "format": "C",
+      "metadata": {"company": "NVIDIA [e2]", "ticker": "NVDA"},
+      "sections": {
+        "executive_summary": [
+          {"text": "검증된 종합 요약입니다. [e1, e2]", "plan_step": "보고서 구성"},
+          {"text": "영업이익은 900% 증가했습니다.", "plan_step": "공시와 재무 검토"},
+          {"text": "경쟁사 전망은 추가 자료가 필요합니다.", "plan_step": "가치 평가"}
+        ],
+        "company_business_model": [{"text": "사업 모델을 공시에서 확인했습니다. [e2]", "plan_step": "공시와 재무 검토"}],
+        "industry_competition": [{"text": "산업 자료를 확인했습니다. [e1]", "plan_step": "시장 자료 수집"}],
+        "results_financial_condition": [{"text": "재무 상태를 공시에서 확인했습니다. [e2]", "plan_step": "공시와 재무 검토"}],
+        "valuation": [{"text": "가치 평가 근거를 확보하지 못했습니다.", "plan_step": "가치 평가"}],
+        "price_technical_analysis": [{"text": "가격 흐름을 확인했습니다. [e1]", "plan_step": "시장 자료 수집"}],
+        "catalysts_and_risks": [{"text": "확인된 위험 요인입니다. [e2]", "plan_step": "공시와 재무 검토"}],
+        "monitoring_indicators": [{"text": "모니터링 지표입니다. [e1]", "plan_step": "보고서 구성"}]
+      }
+    }
+  },
+  "expected": {
+    "disposition_counts_A": {"accepted": 2, "rejected": 1, "unverified": 1},
+    "disposition_counts_C": {"accepted": 7, "rejected": 1, "unverified": 2},
+    "plan_counts": {"approved_plan": 4, "completed_steps": 3, "failed_steps": 1, "capped_steps": 1, "skipped_steps": 1},
+    "rejected_original": "매출은 900% 증가했습니다.",
+    "unverified_original": "공식 전망 자료를 확보하지 못했습니다."
+  }
+}

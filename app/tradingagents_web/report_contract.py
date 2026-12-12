@@ -1,6 +1,6 @@
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Strict schema-v1 validation for structured report events."""
+"""Strict schema-v2 validation for adjudicated structured report events."""
 
 from __future__ import annotations
 
@@ -10,17 +10,19 @@ import unicodedata
 from datetime import date
 from typing import Any
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
 UNAVAILABLE_PREFIX = "확인되지 않음:"
 UNAVAILABLE_REASONS = frozenset(
     {
-        "내용이 제공되지 않음",
-        "인용 형식을 확인할 수 없음",
-        "수치 근거가 확인되지 않음",
-        "유효한 내용이 제공되지 않음",
+        "내용이 제공되지 않아 확인할 수 없습니다.",
+        "주장을 확인할 근거가 제공되지 않았습니다.",
+        "연결된 계획 단계를 확인할 수 없습니다.",
     }
 )
-UNAVAILABLE_TEXT = f"{UNAVAILABLE_PREFIX} 내용이 제공되지 않음"
+UNAVAILABLE_TEXT = f"{UNAVAILABLE_PREFIX} 내용이 제공되지 않아 확인할 수 없습니다."
+ADJUDICATION_ACTOR = "계약 검증기"
+ADJUDICATION_STAGE = "근거 및 인용 평가"
+DISPOSITIONS = frozenset({"accepted", "rejected", "unverified"})
 REPORT_SECTION_ORDER = {
     "A": (
         "key_metrics",
@@ -53,6 +55,18 @@ _QUANTITATIVE = re.compile(
     r"\d[\d,.]*\s*(?:%|퍼센트|×|[xX]|달러|원|배|bps|큐비트)|[$€₩]\s*\d)",
     re.IGNORECASE,
 )
+_KOREAN = re.compile(r"[가-힣]")
+_FINDING_COMMON = {
+    "original_text",
+    "disposition",
+    "reason",
+    "actor",
+    "stage",
+    "source_ids",
+    "plan_step",
+    "plan_step_id",
+    "unavailable",
+}
 
 
 class ReportContractError(ValueError):
@@ -81,7 +95,8 @@ def validate_structured_report(
     analysis_type: str | None = None,
     verified_model: str | None = None,
 ) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != {"schema_version", "format", "metadata", "sections"}:
+    required = {"schema_version", "format", "metadata", "plan_execution", "sections"}
+    if not isinstance(value, dict) or set(value) != required:
         raise ReportContractError("보고서 형식이 올바르지 않습니다")
     if value["schema_version"] != REPORT_SCHEMA_VERSION or isinstance(value["schema_version"], bool):
         raise ReportContractError("지원하지 않는 보고서 버전입니다")
@@ -91,9 +106,36 @@ def validate_structured_report(
     if analysis_type is not None and report_format != expected_format(analysis_type):
         raise ReportContractError("선택한 분석 유형과 보고서 형식이 다릅니다")
 
-    metadata = value["metadata"]
-    required_metadata = {"company", "ticker", "report_date", "verified_model"}
-    if not isinstance(metadata, dict) or set(metadata) != required_metadata:
+    _validate_metadata(value["metadata"], verified_model)
+    approved = _validate_plan_execution(value["plan_execution"])
+    source_numbers, source_ids = _validate_sources(sources)
+
+    sections = value["sections"]
+    order = REPORT_SECTION_ORDER[report_format]
+    if not isinstance(sections, dict) or tuple(sections) != order:
+        raise ReportContractError("보고서 섹션이 올바르지 않습니다")
+    for name in order:
+        items = sections[name]
+        if not isinstance(items, list) or not items:
+            raise ReportContractError("보고서 섹션이 비어 있습니다")
+        if report_format == "A" and name == "key_metrics":
+            for item in items:
+                _validate_metric(item, approved, source_ids)
+        else:
+            for item in items:
+                _validate_block(item, approved, source_ids)
+
+    _validate_accepted_content(value, source_numbers)
+    for text in _accepted_report_text(value):
+        _validate_citation_text(text, source_numbers)
+    for text in _metadata_text(value):
+        _validate_citation_text(text, source_numbers)
+    return copy.deepcopy(value)
+
+
+def _validate_metadata(metadata: Any, verified_model: str | None) -> None:
+    required = {"company", "ticker", "report_date", "verified_model"}
+    if not isinstance(metadata, dict) or set(metadata) != required:
         raise ReportContractError("보고서 메타데이터가 올바르지 않습니다")
     for name in ("company", "ticker"):
         item = metadata[name]
@@ -117,22 +159,62 @@ def validate_structured_report(
     if verified_model is not None and model != verified_model:
         raise ReportContractError("검증 모델이 일치하지 않습니다")
 
-    sections = value["sections"]
-    order = REPORT_SECTION_ORDER[report_format]
-    if not isinstance(sections, dict) or tuple(sections) != order:
-        raise ReportContractError("보고서 섹션이 올바르지 않습니다")
-    for name in order:
-        items = sections[name]
-        if not isinstance(items, list) or not items:
-            raise ReportContractError("보고서 섹션이 비어 있습니다")
-        if report_format == "A" and name == "key_metrics":
-            for item in items:
-                _validate_metric(item)
-        else:
-            for item in items:
-                _validate_block(item)
 
-    source_mappings: list[tuple[int, str]] = []
+def _validate_plan_execution(value: Any) -> dict[str, str]:
+    keys = {
+        "approved_plan",
+        "completed_steps",
+        "failed_steps",
+        "capped_steps",
+        "skipped_steps",
+    }
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ReportContractError("계획 실행 결과가 올바르지 않습니다")
+    approved_items = value["approved_plan"]
+    if not isinstance(approved_items, list):
+        raise ReportContractError("승인된 계획이 올바르지 않습니다")
+    approved: dict[str, str] = {}
+    for item in approved_items:
+        if not isinstance(item, dict) or set(item) != {"id", "text"}:
+            raise ReportContractError("승인된 계획이 올바르지 않습니다")
+        identifier = item["id"]
+        text = item["text"]
+        if (
+            not isinstance(identifier, str)
+            or not identifier
+            or identifier in approved
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            raise ReportContractError("승인된 계획이 올바르지 않습니다")
+        _validate_unicode(identifier)
+        _validate_display_text(text)
+        approved[identifier] = text
+    for name in ("completed_steps", "failed_steps", "capped_steps", "skipped_steps"):
+        outcomes = value[name]
+        if not isinstance(outcomes, list):
+            raise ReportContractError("계획 실행 결과가 올바르지 않습니다")
+        for item in outcomes:
+            required = {"plan_step_id", "plan_step", "detail", "reason", "actor", "stage"}
+            if not isinstance(item, dict) or set(item) != required:
+                raise ReportContractError("계획 실행 결과가 올바르지 않습니다")
+            identifier = item["plan_step_id"]
+            if not isinstance(identifier, str) or approved.get(identifier) != item["plan_step"]:
+                raise ReportContractError("계획 단계 연결이 올바르지 않습니다")
+            for field in ("plan_step", "detail", "actor", "stage"):
+                _validate_display_text(item[field])
+            reason = item["reason"]
+            if reason is not None:
+                _validate_korean_reason(reason)
+            if name != "completed_steps" and reason is None:
+                raise ReportContractError("계획 실행 사유가 올바르지 않습니다")
+    return approved
+
+
+def _validate_sources(sources: Any) -> tuple[set[int], set[str]]:
+    if not isinstance(sources, list):
+        raise ReportContractError("출처가 올바르지 않습니다")
+    mappings: list[tuple[int, str]] = []
     for source in sources:
         if not isinstance(source, dict):
             raise ReportContractError("출처가 올바르지 않습니다")
@@ -152,59 +234,78 @@ def validate_structured_report(
                 if not isinstance(source_text, str):
                     raise ReportContractError("출처가 올바르지 않습니다")
                 _validate_unicode(source_text)
-        source_mappings.append((number, evidence_id))
-    source_numbers = {number for number, _evidence_id in source_mappings}
-    source_ids = {evidence_id for _number, evidence_id in source_mappings}
-    if len(source_numbers) != len(source_mappings) or len(source_ids) != len(source_mappings):
+        mappings.append((number, evidence_id))
+    numbers = {number for number, _evidence_id in mappings}
+    identifiers = {evidence_id for _number, evidence_id in mappings}
+    if len(numbers) != len(mappings) or len(identifiers) != len(mappings):
         raise ReportContractError("출처 식별자가 중복되었습니다")
-
-    _validate_quantitative_evidence(value, source_numbers)
-
-    for text in _report_text(value):
-        open_bracket = text.rfind("[")
-        if open_bracket > text.rfind("]") and _citation_content_looks_like(text[open_bracket + 1 :]):
-            raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
-        if _NESTED_BRACKET.search(text):
-            raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
-        for match in _BRACKET.finditer(text):
-            content = match.group(1)
-            citation_like = _citation_content_looks_like(content)
-            if citation_like and _VALID_CITATION_CONTENT.fullmatch(content) is None:
-                raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
-        for match in _CITATION.finditer(text):
-            cited = {int(number.strip()) for number in match.group(1).split(",")}
-            if not cited.issubset(source_numbers):
-                raise ReportContractError("출처와 일치하지 않는 인용이 있습니다")
-    return copy.deepcopy(value)
+    return numbers, identifiers
 
 
-def _is_unavailable_text(value: Any) -> bool:
-    if not isinstance(value, str) or not value.startswith(f"{UNAVAILABLE_PREFIX} "):
-        return False
-    return value[len(UNAVAILABLE_PREFIX) + 1 :] in UNAVAILABLE_REASONS
+def _validate_finding_common(value: dict[str, Any], approved: dict[str, str], source_ids: set[str]) -> None:
+    disposition = value["disposition"]
+    if disposition not in DISPOSITIONS:
+        raise ReportContractError("평가 상태가 올바르지 않습니다")
+    _validate_korean_reason(value["reason"])
+    if value["actor"] != ADJUDICATION_ACTOR or value["stage"] != ADJUDICATION_STAGE:
+        raise ReportContractError("평가 주체가 올바르지 않습니다")
+    identifiers = value["source_ids"]
+    if (
+        not isinstance(identifiers, list)
+        or any(not isinstance(identifier, str) or not identifier for identifier in identifiers)
+        or len(set(identifiers)) != len(identifiers)
+    ):
+        raise ReportContractError("평가 출처가 올바르지 않습니다")
+    if disposition == "accepted" and (not identifiers or not set(identifiers).issubset(source_ids)):
+        raise ReportContractError("채택 항목의 출처를 확인할 수 없습니다")
+    plan_step = value["plan_step"]
+    plan_step_id = value["plan_step_id"]
+    if not isinstance(plan_step, str) or not plan_step.strip():
+        raise ReportContractError("평가 계획 단계가 올바르지 않습니다")
+    _validate_unicode(plan_step)
+    if plan_step_id is not None and (
+        not isinstance(plan_step_id, str) or approved.get(plan_step_id) != plan_step
+    ):
+        raise ReportContractError("평가 계획 단계가 올바르지 않습니다")
+    if disposition in {"accepted", "rejected"} and plan_step_id is None:
+        raise ReportContractError("평가 계획 단계가 누락되었습니다")
+    if value["unavailable"] is not (disposition == "unverified"):
+        raise ReportContractError("확인 상태가 평가 결과와 일치하지 않습니다")
+    original = value["original_text"]
+    if original is not None:
+        if not isinstance(original, str):
+            raise ReportContractError("원문이 올바르지 않습니다")
+        _validate_unicode(original)
+    if disposition == "rejected" and (not isinstance(original, str) or not original.strip()):
+        raise ReportContractError("거부된 항목의 원문이 누락되었습니다")
 
 
-def _validate_block(value: Any) -> None:
-    if not isinstance(value, dict) or set(value) != {"text", "unavailable"}:
+def _validate_block(value: Any, approved: dict[str, str], source_ids: set[str]) -> None:
+    if not isinstance(value, dict) or set(value) != _FINDING_COMMON | {"text"}:
         raise ReportContractError("보고서 항목이 올바르지 않습니다")
     _validate_display_text(value["text"])
-    if not isinstance(value["unavailable"], bool):
-        raise ReportContractError("보고서 항목 상태가 올바르지 않습니다")
-    if value["unavailable"] and not _is_unavailable_text(value["text"]):
-        raise ReportContractError("확인 불가 항목이 올바르지 않습니다")
+    _validate_finding_common(value, approved, source_ids)
 
 
-def _validate_metric(value: Any) -> None:
-    if not isinstance(value, dict) or set(value) != {"label", "value", "unavailable"}:
+def _validate_metric(value: Any, approved: dict[str, str], source_ids: set[str]) -> None:
+    fields = _FINDING_COMMON | {"label", "value", "original_label", "original_value"}
+    if not isinstance(value, dict) or set(value) != fields:
         raise ReportContractError("핵심 지표가 올바르지 않습니다")
     _validate_display_text(value["label"])
     _validate_display_text(value["value"])
-    if not isinstance(value["unavailable"], bool):
-        raise ReportContractError("핵심 지표 상태가 올바르지 않습니다")
-    if value["unavailable"] and not any(
-        _is_unavailable_text(text) for text in (value["label"], value["value"])
-    ):
-        raise ReportContractError("확인 불가 핵심 지표가 올바르지 않습니다")
+    for name in ("original_label", "original_value"):
+        original = value[name]
+        if original is not None:
+            if not isinstance(original, str):
+                raise ReportContractError("핵심 지표 원문이 올바르지 않습니다")
+            _validate_unicode(original)
+    _validate_finding_common(value, approved, source_ids)
+
+
+def _validate_korean_reason(value: Any) -> None:
+    if not isinstance(value, str) or not value.strip() or _KOREAN.search(value) is None:
+        raise ReportContractError("평가 사유가 올바르지 않습니다")
+    _validate_unicode(value)
 
 
 def _validate_display_text(value: Any) -> None:
@@ -221,6 +322,22 @@ def _validate_unicode(value: str) -> None:
         value.encode("utf-8")
     except UnicodeEncodeError as error:
         raise ReportContractError("보고서 텍스트의 유니코드가 올바르지 않습니다") from error
+
+
+def _validate_citation_text(text: str, source_numbers: set[int]) -> None:
+    open_bracket = text.rfind("[")
+    if open_bracket > text.rfind("]") and _citation_content_looks_like(text[open_bracket + 1 :]):
+        raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
+    if _NESTED_BRACKET.search(text):
+        raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
+    for match in _BRACKET.finditer(text):
+        content = match.group(1)
+        if _citation_content_looks_like(content) and _VALID_CITATION_CONTENT.fullmatch(content) is None:
+            raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
+    for match in _CITATION.finditer(text):
+        cited = {int(number.strip()) for number in match.group(1).split(",")}
+        if not cited.issubset(source_numbers):
+            raise ReportContractError("출처와 일치하지 않는 인용이 있습니다")
 
 
 def _evidence_window_end(text: str, start: int, upper_bound: int) -> int:
@@ -274,11 +391,11 @@ def _validate_text_quantitative_evidence(
             raise ReportContractError("수치 항목의 출처를 확인할 수 없습니다")
 
 
-def _validate_quantitative_evidence(value: dict[str, Any], source_numbers: set[int]) -> None:
+def _validate_accepted_content(value: dict[str, Any], source_numbers: set[int]) -> None:
     report_format = value["format"]
     for section_name, items in value["sections"].items():
         for item in items:
-            if item.get("unavailable") is True:
+            if item["disposition"] != "accepted":
                 continue
             if report_format == "A" and section_name == "key_metrics":
                 _validate_text_quantitative_evidence(item["label"], source_numbers, strict_numeric=False)
@@ -287,13 +404,18 @@ def _validate_quantitative_evidence(value: dict[str, Any], source_numbers: set[i
                 _validate_text_quantitative_evidence(item["text"], source_numbers, strict_numeric=False)
 
 
-def _report_text(value: dict[str, Any]):  # type: ignore[no-untyped-def]
+def _metadata_text(value: dict[str, Any]):  # type: ignore[no-untyped-def]
     metadata = value["metadata"]
     for name in ("company", "ticker", "verified_model"):
         if metadata[name] is not None:
             yield metadata[name]
+
+
+def _accepted_report_text(value: dict[str, Any]):  # type: ignore[no-untyped-def]
     for items in value["sections"].values():
         for item in items:
+            if item["disposition"] != "accepted":
+                continue
             for name in ("label", "value", "text"):
                 if name in item:
                     yield item[name]

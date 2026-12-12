@@ -25,6 +25,7 @@ import { selfTestEvents, selfTestTurnEvents } from "./protocol.js";
 import {
   citedSourceNumbers,
   normalizeModelReport,
+  referencedSourceIds,
   reportPlainText,
   safeUnicodeText,
 } from "./report-contract.js";
@@ -241,18 +242,24 @@ async function runTurn(command: Command): Promise<void> {
   const actualQuestion = phase === "approve" ? message("app.runPlan") : question;
   const reportDate = new Date().toISOString().slice(0, 10);
   const turn = session.ask(actualQuestion, { mode });
+  const executionEvents: Array<{ type?: unknown; [key: string]: unknown }> = [];
   try {
     for await (const event of turn.events) {
+      if (phase === "approve") {
+        executionEvents.push(event.event as unknown as { type?: unknown; [key: string]: unknown });
+      }
       if (phase === "approve" && event.event.type === "turn.completed") {
         const report = normalizeModelReport(
           event.event.answer,
           outputIntent,
           event.event.sources ?? [],
           { reportDate, verifiedModel: modelName },
+          executionEvents,
         );
         const sourceNumbers = citedSourceNumbers(report);
+        const sourceIds = referencedSourceIds(report);
         const sources = (event.event.sources ?? [])
-          .filter((source) => sourceNumbers.has(source.n))
+          .filter((source) => sourceNumbers.has(source.n) || sourceIds.has(source.id))
           .map((source) => Object.fromEntries(
             Object.entries(source).map(([name, value]) => [
               name,

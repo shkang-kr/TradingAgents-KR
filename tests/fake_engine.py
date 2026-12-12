@@ -23,18 +23,74 @@ def structured_report_fixture(
         "report_date": report_date,
         "verified_model": model,
     }
+    approved_plan = [
+        {"id": "plan-step-1", "text": "질문 범위 분석"},
+        {"id": "plan-step-2", "text": "미국 시장 자료와 기업 공시 종합"},
+    ]
+    def outcome(step: dict[str, str]) -> dict[str, Any]:
+        return {
+            "plan_step_id": step["id"],
+            "plan_step": step["text"],
+            "detail": step["text"],
+            "reason": None,
+            "actor": "조사 에이전트",
+            "stage": "리서치 실행",
+        }
+    plan_execution = {
+        "approved_plan": approved_plan,
+        "completed_steps": [outcome(step) for step in approved_plan],
+        "failed_steps": [],
+        "capped_steps": [],
+        "skipped_steps": [],
+    }
+    def common(original: str | None, disposition: str = "accepted") -> dict[str, Any]:
+        unavailable = disposition == "unverified"
+        return {
+            "original_text": original,
+            "disposition": disposition,
+            "reason": (
+                "근거와 인용 형식을 확인했습니다."
+                if disposition == "accepted"
+                else "내용이 제공되지 않아 확인할 수 없습니다."
+            ),
+            "actor": "계약 검증기",
+            "stage": "근거 및 인용 평가",
+            "source_ids": ["e1"] if disposition == "accepted" else [],
+            "plan_step": "미국 시장 자료와 기업 공시 종합",
+            "plan_step_id": "plan-step-2",
+            "unavailable": unavailable,
+        }
     def block(text: str) -> dict[str, Any]:
-        return {"text": text, "unavailable": False}
+        return {"text": text, **common(text)}
+    def unavailable_block() -> dict[str, Any]:
+        return {"text": "확인되지 않음: 내용이 제공되지 않아 확인할 수 없습니다.", **common(None, "unverified")}
 
     if analysis_type == "report":
+        metric_text = "검증 지표: 100 [1]"
+        unavailable_text = "확인되지 않음: 내용이 제공되지 않아 확인할 수 없습니다."
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "format": "A",
             "metadata": metadata,
+            "plan_execution": plan_execution,
             "sections": {
                 "key_metrics": [
-                    {"label": "검증 지표", "value": "100 [1]", "unavailable": False},
-                    {"label": "확인되지 않음: 내용이 제공되지 않음", "value": "확인되지 않음: 내용이 제공되지 않음", "unavailable": True},
+                    {
+                        "label": "검증 지표",
+                        "value": "100 [1]",
+                        "original_text": metric_text,
+                        "original_label": "검증 지표",
+                        "original_value": "100 [1]",
+                        **common(metric_text),
+                    },
+                    {
+                        "label": unavailable_text,
+                        "value": unavailable_text,
+                        "original_text": None,
+                        "original_label": None,
+                        "original_value": None,
+                        **common(None, "unverified"),
+                    },
                 ],
                 "investment_thesis": [block("한국어 투자 의견입니다. <script>alert(1)</script> [1]")],
                 "upside_factors": [block("한국어 상승 요인입니다. [1]")],
@@ -42,9 +98,10 @@ def structured_report_fixture(
             },
         }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "format": "C",
         "metadata": metadata,
+        "plan_execution": plan_execution,
         "sections": {
             "executive_summary": [block("한국어 종합 분석 요약입니다. <script>alert(1)</script> [1]")],
             "company_business_model": [block("기업 및 비즈니스 모델입니다. [1]")],
@@ -53,10 +110,7 @@ def structured_report_fixture(
             "valuation": [block("가치 평가입니다. [1]")],
             "price_technical_analysis": [block("주가 및 기술적 분석입니다. [1]")],
             "catalysts_and_risks": [block("촉매 및 위험입니다. [1]")],
-            "monitoring_indicators": [
-                block("모니터링 지표입니다. [1]"),
-                {"text": "확인되지 않음: 내용이 제공되지 않음", "unavailable": True},
-            ],
+            "monitoring_indicators": [block("모니터링 지표입니다. [1]"), unavailable_block()],
         },
     }
 

@@ -5,15 +5,24 @@
 import { z } from "zod";
 import { citedIds, numberCitations, type Source } from "../vendor/tradingagents/src/contracts/citations.js";
 
-export const REPORT_SCHEMA_VERSION = 1 as const;
+export const REPORT_SCHEMA_VERSION = 2 as const;
 export const UNAVAILABLE_PREFIX = "확인되지 않음:";
 export const UNAVAILABLE_REASONS = {
-  missing: "내용이 제공되지 않음",
-  citation: "인용 형식을 확인할 수 없음",
-  quantitative: "수치 근거가 확인되지 않음",
-  empty: "유효한 내용이 제공되지 않음",
+  missing: "내용이 제공되지 않아 확인할 수 없습니다.",
+  evidence: "주장을 확인할 근거가 제공되지 않았습니다.",
+  plan: "연결된 계획 단계를 확인할 수 없습니다.",
 } as const;
 export const UNAVAILABLE_TEXT = `${UNAVAILABLE_PREFIX} ${UNAVAILABLE_REASONS.missing}`;
+export const ADJUDICATION_ACTOR = "계약 검증기" as const;
+export const ADJUDICATION_STAGE = "근거 및 인용 평가" as const;
+export const ADJUDICATION_REASONS = {
+  accepted: "근거와 인용 형식을 확인했습니다.",
+  citation: "인용 형식이 올바르지 않거나 출처를 확인할 수 없어 평가에서 제외했습니다.",
+  quantitative: "수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다.",
+  empty: UNAVAILABLE_REASONS.missing,
+  evidence: UNAVAILABLE_REASONS.evidence,
+  plan: UNAVAILABLE_REASONS.plan,
+} as const;
 
 export class ReportCompositionError extends Error {
   constructor(message = "structured report composition failed") {
@@ -24,6 +33,7 @@ export class ReportCompositionError extends Error {
 
 export type AnalysisType = "report" | "comprehensive";
 export type ReportFormat = "A" | "C";
+export type FindingDisposition = "accepted" | "rejected" | "unverified";
 
 export const REPORT_SECTION_ORDER = {
   A: ["key_metrics", "investment_thesis", "upside_factors", "key_risks"],
@@ -40,9 +50,14 @@ export const REPORT_SECTION_ORDER = {
 } as const;
 
 const nullableText = z.string().nullable();
+const planStepInput = z.string().trim().min(1);
 const metadataInputSchema = z.strictObject({ company: nullableText, ticker: nullableText });
-const blockInputSchema = z.strictObject({ text: nullableText });
-const metricInputSchema = z.strictObject({ label: nullableText, value: nullableText });
+const blockInputSchema = z.strictObject({ text: nullableText, plan_step: planStepInput });
+const metricInputSchema = z.strictObject({
+  label: nullableText,
+  value: nullableText,
+  plan_step: planStepInput,
+});
 
 const formatAInputSchema = z.strictObject({
   schema_version: z.literal(REPORT_SCHEMA_VERSION),
@@ -72,13 +87,47 @@ const formatCInputSchema = z.strictObject({
   }),
 });
 
+/** Raw model output has no disposition field. The application alone adjudicates findings. */
 export const modelReportSchema = z.discriminatedUnion("format", [
   formatAInputSchema,
   formatCInputSchema,
 ]);
 
-export type ReportBlock = { text: string; unavailable: boolean };
-export type ReportMetric = { label: string; value: string; unavailable: boolean };
+export type PlanReference = { id: string; text: string };
+export type PlanOutcome = {
+  plan_step_id: string;
+  plan_step: string;
+  detail: string;
+  reason: string | null;
+  actor: string;
+  stage: string;
+};
+export type PlanExecution = {
+  approved_plan: PlanReference[];
+  completed_steps: PlanOutcome[];
+  failed_steps: PlanOutcome[];
+  capped_steps: PlanOutcome[];
+  skipped_steps: PlanOutcome[];
+};
+
+type FindingFields = {
+  disposition: FindingDisposition;
+  reason: string;
+  actor: typeof ADJUDICATION_ACTOR;
+  stage: typeof ADJUDICATION_STAGE;
+  source_ids: string[];
+  plan_step: string;
+  plan_step_id: string | null;
+  unavailable: boolean;
+};
+export type ReportBlock = FindingFields & { text: string; original_text: string | null };
+export type ReportMetric = FindingFields & {
+  label: string;
+  value: string;
+  original_text: string | null;
+  original_label: string | null;
+  original_value: string | null;
+};
 export type ReportMetadata = {
   company: string | null;
   ticker: string | null;
@@ -86,9 +135,10 @@ export type ReportMetadata = {
   verified_model: string;
 };
 export type FormatAReport = {
-  schema_version: 1;
+  schema_version: 2;
   format: "A";
   metadata: ReportMetadata;
+  plan_execution: PlanExecution;
   sections: {
     key_metrics: ReportMetric[];
     investment_thesis: ReportBlock[];
@@ -97,9 +147,10 @@ export type FormatAReport = {
   };
 };
 export type FormatCReport = {
-  schema_version: 1;
+  schema_version: 2;
   format: "C";
   metadata: ReportMetadata;
+  plan_execution: PlanExecution;
   sections: {
     executive_summary: ReportBlock[];
     company_business_model: ReportBlock[];
@@ -112,8 +163,10 @@ export type FormatCReport = {
   };
 };
 export type StructuredReport = FormatAReport | FormatCReport;
-
 export type InjectedReportMetadata = { reportDate: string; verifiedModel: string };
+
+type TraceEvent = { type?: unknown; [key: string]: unknown };
+type PlanStepState = { text: string; status: "pending" | "active" | "done" | "skipped" };
 
 function expectedFormat(analysisType: AnalysisType): ReportFormat {
   return analysisType === "report" ? "A" : "C";
@@ -132,6 +185,138 @@ function displayTrim(value: string | null): string | undefined {
     : safeUnicodeText(value).replace(/^[\s\u0085\u001C-\u001F]+|[\s\u0085\u001C-\u001F]+$/gu, "");
 }
 
+function tracePlanSteps(event: TraceEvent): PlanStepState[] | null {
+  if (event.type !== "plan.updated" || !Array.isArray(event.steps)) return null;
+  const steps: PlanStepState[] = [];
+  for (const raw of event.steps) {
+    if (typeof raw !== "object" || raw === null) return null;
+    const step = raw as Record<string, unknown>;
+    if (
+      typeof step.text !== "string" ||
+      !["pending", "active", "done", "skipped"].includes(String(step.status))
+    ) return null;
+    steps.push({ text: safeUnicodeText(step.text), status: step.status as PlanStepState["status"] });
+  }
+  return steps;
+}
+
+function outcome(
+  reference: PlanReference,
+  detail: string,
+  reason: string | null,
+  actor: string,
+  stage: string,
+): PlanOutcome {
+  return {
+    plan_step_id: reference.id,
+    plan_step: reference.text,
+    detail: safeUnicodeText(detail),
+    reason,
+    actor,
+    stage,
+  };
+}
+
+/** Derive execution facts only from emitted events; model output never supplies these statuses. */
+export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecution {
+  let approved: PlanReference[] = [];
+  let latest: PlanStepState[] = [];
+  let active: PlanReference | undefined;
+  const calls = new Map<string, string>();
+  const failed_steps: PlanOutcome[] = [];
+  const capped_steps: PlanOutcome[] = [];
+
+  const referenceFor = (text: string, index: number): PlanReference =>
+    approved[index] ?? { id: `plan-step-${index + 1}`, text };
+
+  for (const event of events) {
+    const steps = tracePlanSteps(event);
+    if (steps) {
+      if (!approved.length) {
+        approved = steps.map((step, index) => ({ id: `plan-step-${index + 1}`, text: step.text }));
+      }
+      latest = steps;
+      const activeIndex = steps.findIndex((step) => step.status === "active");
+      active = activeIndex >= 0 ? referenceFor(steps[activeIndex]?.text ?? "", activeIndex) : undefined;
+      continue;
+    }
+    if (event.type === "tool.called" && typeof event.call === "string") {
+      const label = typeof event.label === "string" ? event.label : String(event.name ?? event.call);
+      calls.set(event.call, safeUnicodeText(label));
+    } else if (event.type === "tool.failed" && typeof event.call === "string") {
+      const reference = active ?? approved[0];
+      if (reference) {
+        failed_steps.push(outcome(
+          reference,
+          calls.get(event.call) ?? "조사 도구 실행",
+          "조사 도구가 결과를 반환하지 못했습니다.",
+          "조사 도구",
+          "리서치 실행",
+        ));
+      }
+    } else if (event.type === "agent.capped") {
+      const reference = active ?? approved[0];
+      if (reference) {
+        capped_steps.push(outcome(
+          reference,
+          "조사 에이전트 실행",
+          "실행 한도에 도달해 조사가 제한되었습니다.",
+          "조사 에이전트",
+          "리서치 실행",
+        ));
+      }
+    }
+  }
+
+  const completed_steps: PlanOutcome[] = [];
+  const skipped_steps: PlanOutcome[] = [];
+  latest.forEach((step, index) => {
+    const reference = referenceFor(step.text, index);
+    if (step.status === "done") {
+      completed_steps.push(outcome(reference, step.text, null, "조사 에이전트", "리서치 실행"));
+    } else if (step.status === "skipped") {
+      skipped_steps.push(outcome(
+        reference,
+        step.text,
+        "계획 실행 중 이 단계를 건너뛰었습니다.",
+        "조사 에이전트",
+        "리서치 실행",
+      ));
+    }
+  });
+  return { approved_plan: approved, completed_steps, failed_steps, capped_steps, skipped_steps };
+}
+
+const NUMBERED_CITATION = /\[([0-9]+(?:,[ \t\r\n]*[0-9]+)*)\]/g;
+const MODEL_NUMBERED_CITATION = /\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\]/g;
+const MODEL_NUMBERED_CITATION_PRESENT = /\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\]/;
+const RAW_EVIDENCE_GROUP = /\[\s*e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?(?:\s*[,;]\s*e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?)*\s*\]/giu;
+const SUBSTANTIVE_TEXT = /[\p{L}\p{N}\p{S}]/u;
+const BRACKET_CONTENT = /\[([^\]]*)\]/gu;
+const VALID_CITATION_CONTENT = /^[0-9]+(?:,[ \t\r\n]*[0-9]+)*$/;
+const NUMERIC_CITATION_SHAPE = /^[\p{Nd},.;/·~〜～\-\u2013\u2014\p{White_Space}\uFEFF\u001C-\u001F]+$/u;
+const DECIMAL = /\p{Nd}/u;
+const EVIDENCE_HINT = /(?:^|[^\p{L}\p{Nd}_])[eE]\p{Nd}+(?=$|[^\p{L}\p{Nd}_])/u;
+const MEASURED_QUANTITATIVE = /(?:\p{Nd}[\p{Nd},.]*\s*(?:조|억)(?:\s*\p{Nd}[\p{Nd},.]*\s*(?:조|억))*\s*원?|\p{Nd}[\p{Nd},.]*\s*(?:%|퍼센트|×|[xX]|달러|원|배|bps|큐비트)|[$€₩]\s*\p{Nd})/giu;
+
+function citationContentLooksLike(content: string): boolean {
+  return EVIDENCE_HINT.test(content) ||
+    (NUMERIC_CITATION_SHAPE.test(content) && DECIMAL.test(content));
+}
+
+function hasUnfinishedEvidenceGroup(text: string): boolean {
+  const open = text.lastIndexOf("[");
+  return open > text.lastIndexOf("]") && citationContentLooksLike(text.slice(open + 1));
+}
+
+function citationGrammarIsValid(text: string): boolean {
+  for (const match of text.matchAll(BRACKET_CONTENT)) {
+    const content = match[1] ?? "";
+    if (citationContentLooksLike(content) && !VALID_CITATION_CONTENT.test(content)) return false;
+  }
+  return true;
+}
+
 function hasResolvedEvidence(value: string, sources: readonly Source[]): boolean | null {
   const sourceIds = sources.map((source) => source.id);
   const referenced = citedIds(value, sourceIds);
@@ -139,8 +324,6 @@ function hasResolvedEvidence(value: string, sources: readonly Source[]): boolean
   const known = new Set(sourceIds);
   return referenced.every((id) => known.has(id));
 }
-
-const MEASURED_QUANTITATIVE = /(?:\p{Nd}[\p{Nd},.]*\s*(?:조|억)(?:\s*\p{Nd}[\p{Nd},.]*\s*(?:조|억))*\s*원?|\p{Nd}[\p{Nd},.]*\s*(?:%|퍼센트|×|[xX]|달러|원|배|bps|큐비트)|[$€₩]\s*\p{Nd})/giu;
 
 function maskedCitationText(value: string): string {
   return value
@@ -193,90 +376,174 @@ function hasUnsupportedQuantitativeClaim(
   });
 }
 
-type NormalizedModelText = { text: string | null; reason: string | null };
-
-function unavailable(reason: string): string {
-  return `${UNAVAILABLE_PREFIX} ${reason}`;
+function sourceIdsFrom(value: string, sources: readonly Source[]): string[] {
+  return [...new Set(citedIds(value, sources.map((source) => source.id)))];
 }
 
-function normalizedModelText(
+function normalizedDisplay(value: string): string | null {
+  const withoutModelNumbers = displayTrim(value.replace(MODEL_NUMBERED_CITATION, ""));
+  if (!withoutModelNumbers) return null;
+  const substantive = displayTrim(withoutModelNumbers.replace(RAW_EVIDENCE_GROUP, ""));
+  return substantive && SUBSTANTIVE_TEXT.test(substantive) ? withoutModelNumbers : null;
+}
+
+type Decision = {
+  disposition: FindingDisposition;
+  reason: string;
+  sourceIds: string[];
+  display: string | null;
+};
+
+function decide(
   value: string | null,
+  planStep: string,
+  execution: PlanExecution,
   sources: readonly Source[],
-  requireQuantitativeEvidence = false,
+  requireQuantitativeEvidence = true,
   strictNumericEvidence = false,
-): NormalizedModelText {
+): Decision {
   const trimmed = displayTrim(value);
-  if (!trimmed) return { text: null, reason: UNAVAILABLE_REASONS.missing };
-  if (hasUnfinishedEvidenceGroup(trimmed) || /\[[^\]]*\[/u.test(trimmed)) {
-    return { text: null, reason: UNAVAILABLE_REASONS.citation };
+  if (!trimmed) {
+    return { disposition: "unverified", reason: ADJUDICATION_REASONS.empty, sourceIds: [], display: null };
+  }
+  const sourceIds = sourceIdsFrom(trimmed, sources);
+  if (
+    hasUnfinishedEvidenceGroup(trimmed) ||
+    /\[[^\]]*\[/u.test(trimmed) ||
+    MODEL_NUMBERED_CITATION_PRESENT.test(trimmed) ||
+    hasResolvedEvidence(trimmed, sources) === false
+  ) {
+    return { disposition: "rejected", reason: ADJUDICATION_REASONS.citation, sourceIds, display: trimmed };
   }
   if (
     requireQuantitativeEvidence &&
     hasUnsupportedQuantitativeClaim(trimmed, sources, strictNumericEvidence)
-  ) return { text: null, reason: UNAVAILABLE_REASONS.quantitative };
-  const evidenceResolved = hasResolvedEvidence(trimmed, sources);
-  const hadModelNumber = MODEL_NUMBERED_CITATION_PRESENT.test(trimmed);
-  if (evidenceResolved === false || hadModelNumber) {
-    return { text: null, reason: UNAVAILABLE_REASONS.citation };
+  ) {
+    return { disposition: "rejected", reason: ADJUDICATION_REASONS.quantitative, sourceIds, display: trimmed };
   }
-  const withoutModelNumbers = displayTrim(trimmed.replace(MODEL_NUMBERED_CITATION, ""));
-  if (!withoutModelNumbers) return { text: null, reason: UNAVAILABLE_REASONS.empty };
-  const normalized = displayTrim(numberCitations(withoutModelNumbers, sources));
-  if (!normalized || !citationGrammarIsValid(normalized)) {
-    return { text: null, reason: UNAVAILABLE_REASONS.citation };
+  const display = normalizedDisplay(trimmed);
+  if (!display) {
+    return { disposition: "unverified", reason: ADJUDICATION_REASONS.empty, sourceIds, display: null };
   }
-  const substantive = displayTrim(normalized.replace(NUMBERED_CITATION, ""));
-  return substantive && SUBSTANTIVE_TEXT.test(substantive)
-    ? { text: normalized, reason: null }
-    : { text: null, reason: UNAVAILABLE_REASONS.empty };
+  const reference = execution.approved_plan.find((step) => step.text === displayTrim(planStep));
+  if (!reference) {
+    return { disposition: "unverified", reason: ADJUDICATION_REASONS.plan, sourceIds, display };
+  }
+  if (hasResolvedEvidence(trimmed, sources) !== true) {
+    return { disposition: "unverified", reason: ADJUDICATION_REASONS.evidence, sourceIds, display };
+  }
+  const numbered = displayTrim(numberCitations(display, sources));
+  if (!numbered || !citationGrammarIsValid(numbered)) {
+    return { disposition: "rejected", reason: ADJUDICATION_REASONS.citation, sourceIds, display };
+  }
+  return {
+    disposition: "accepted",
+    reason: ADJUDICATION_REASONS.accepted,
+    sourceIds,
+    display: numbered,
+  };
 }
 
-function optionalMetadata(value: string | null, sources: readonly Source[]): string | null {
-  return normalizedModelText(value, sources).text;
+function findingFields(
+  decision: Decision,
+  planStep: string,
+  execution: PlanExecution,
+): FindingFields {
+  const normalizedPlanStep = displayTrim(planStep) ?? safeUnicodeText(planStep);
+  const reference = execution.approved_plan.find((step) => step.text === normalizedPlanStep);
+  return {
+    disposition: decision.disposition,
+    reason: decision.reason,
+    actor: ADJUDICATION_ACTOR,
+    stage: ADJUDICATION_STAGE,
+    source_ids: decision.sourceIds,
+    plan_step: normalizedPlanStep,
+    plan_step_id: reference?.id ?? null,
+    unavailable: decision.disposition === "unverified",
+  };
 }
 
-function normalizedText(
-  value: string | null,
+function normalizedBlock(
+  value: { text: string | null; plan_step: string },
   sources: readonly Source[],
-  requireQuantitativeEvidence = false,
-  strictNumericEvidence = false,
+  execution: PlanExecution,
 ): ReportBlock {
-  const normalized = normalizedModelText(
-    value,
-    sources,
-    requireQuantitativeEvidence,
-    strictNumericEvidence,
-  );
-  if (!normalized.text) {
-    return { text: unavailable(normalized.reason ?? UNAVAILABLE_REASONS.empty), unavailable: true };
-  }
-  return { text: normalized.text, unavailable: false };
+  const original = value.text === null ? null : safeUnicodeText(value.text);
+  const decision = decide(value.text, value.plan_step, execution, sources);
+  const text = decision.display
+    ? decision.disposition === "accepted" ? decision.display : displayTrim(original) ?? UNAVAILABLE_TEXT
+    : UNAVAILABLE_TEXT;
+  return {
+    text,
+    original_text: original,
+    ...findingFields(decision, value.plan_step, execution),
+  };
 }
 
 function normalizedBlocks(
-  values: readonly { text: string | null }[],
+  values: readonly { text: string | null; plan_step: string }[],
   sources: readonly Source[],
+  execution: PlanExecution,
 ): ReportBlock[] {
-  if (!values.length) return [{ text: UNAVAILABLE_TEXT, unavailable: true }];
-  return values.map((value) => normalizedText(value.text, sources, true));
+  const fallbackPlan = execution.approved_plan.at(-1)?.text ?? "보고서 구성";
+  if (!values.length) return [normalizedBlock({ text: null, plan_step: fallbackPlan }, sources, execution)];
+  return values.map((value) => normalizedBlock(value, sources, execution));
+}
+
+function normalizedMetric(
+  metric: { label: string | null; value: string | null; plan_step: string },
+  sources: readonly Source[],
+  execution: PlanExecution,
+): ReportMetric {
+  const originalLabel = metric.label === null ? null : safeUnicodeText(metric.label);
+  const originalValue = metric.value === null ? null : safeUnicodeText(metric.value);
+  const originalText = originalLabel === null && originalValue === null
+    ? null
+    : `${originalLabel ?? ""}: ${originalValue ?? ""}`;
+  let decision = decide(originalText, metric.plan_step, execution, sources, true, false);
+  if (metric.value !== null && hasUnsupportedQuantitativeClaim(metric.value, sources, true)) {
+    decision = {
+      ...decision,
+      disposition: "rejected",
+      reason: ADJUDICATION_REASONS.quantitative,
+      display: displayTrim(originalText) ?? null,
+    };
+  }
+  const label = decision.disposition === "accepted" && originalLabel
+    ? displayTrim(numberCitations(originalLabel, sources)) ?? UNAVAILABLE_TEXT
+    : displayTrim(originalLabel) ?? UNAVAILABLE_TEXT;
+  const metricValue = decision.disposition === "accepted" && originalValue
+    ? displayTrim(numberCitations(originalValue, sources)) ?? UNAVAILABLE_TEXT
+    : displayTrim(originalValue) ?? UNAVAILABLE_TEXT;
+  return {
+    label,
+    value: metricValue,
+    original_text: originalText,
+    original_label: originalLabel,
+    original_value: originalValue,
+    ...findingFields(decision, metric.plan_step, execution),
+  };
 }
 
 function normalizedMetrics(
-  values: readonly { label: string | null; value: string | null }[],
+  values: readonly { label: string | null; value: string | null; plan_step: string }[],
   sources: readonly Source[],
+  execution: PlanExecution,
 ): ReportMetric[] {
+  const fallbackPlan = execution.approved_plan.at(-1)?.text ?? "보고서 구성";
   if (!values.length) {
-    return [{ label: UNAVAILABLE_TEXT, value: UNAVAILABLE_TEXT, unavailable: true }];
+    return [normalizedMetric({ label: null, value: null, plan_step: fallbackPlan }, sources, execution)];
   }
-  return values.map((metric) => {
-    const label = normalizedText(metric.label, sources, true);
-    const value = normalizedText(metric.value, sources, true, true);
-    return {
-      label: label.text,
-      value: value.text,
-      unavailable: label.unavailable || value.unavailable,
-    };
-  });
+  return values.map((metric) => normalizedMetric(metric, sources, execution));
+}
+
+function optionalMetadata(value: string | null, sources: readonly Source[]): string | null {
+  const trimmed = displayTrim(value);
+  if (!trimmed || hasResolvedEvidence(trimmed, sources) === false || MODEL_NUMBERED_CITATION_PRESENT.test(trimmed)) {
+    return null;
+  }
+  const normalized = displayTrim(numberCitations(trimmed, sources));
+  return normalized && citationGrammarIsValid(normalized) ? normalized : null;
 }
 
 function metadata(
@@ -292,34 +559,8 @@ function metadata(
   };
 }
 
-const NUMBERED_CITATION = /\[([0-9]+(?:,[ \t\r\n]*[0-9]+)*)\]/g;
-const MODEL_NUMBERED_CITATION = /\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\]/g;
-const MODEL_NUMBERED_CITATION_PRESENT = /\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\]/;
-const RAW_EVIDENCE_GROUP = /\[\s*e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?(?:\s*[,;]\s*e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?)*\s*\]/giu;
-const SUBSTANTIVE_TEXT = /[\p{L}\p{N}\p{S}]/u;
-const BRACKET_CONTENT = /\[([^\]]*)\]/gu;
-const VALID_CITATION_CONTENT = /^[0-9]+(?:,[ \t\r\n]*[0-9]+)*$/;
-const NUMERIC_CITATION_SHAPE = /^[\p{Nd},.;/·~〜～\-\u2013\u2014\p{White_Space}\uFEFF\u001C-\u001F]+$/u;
-const DECIMAL = /\p{Nd}/u;
-const EVIDENCE_HINT = /(?:^|[^\p{L}\p{Nd}_])[eE]\p{Nd}+(?=$|[^\p{L}\p{Nd}_])/u;
-
-function citationContentLooksLike(content: string): boolean {
-  return EVIDENCE_HINT.test(content) ||
-    (NUMERIC_CITATION_SHAPE.test(content) && DECIMAL.test(content));
-}
-
-function hasUnfinishedEvidenceGroup(text: string): boolean {
-  const open = text.lastIndexOf("[");
-  return open > text.lastIndexOf("]") && citationContentLooksLike(text.slice(open + 1));
-}
-
-function citationGrammarIsValid(text: string): boolean {
-  for (const match of text.matchAll(BRACKET_CONTENT)) {
-    const content = match[1] ?? "";
-    const citationLike = citationContentLooksLike(content);
-    if (citationLike && !VALID_CITATION_CONTENT.test(content)) return false;
-  }
-  return true;
+function reportItems(report: StructuredReport): Array<ReportBlock | ReportMetric> {
+  return Object.values(report.sections).flat() as Array<ReportBlock | ReportMetric>;
 }
 
 function reportText(report: StructuredReport): string[] {
@@ -328,11 +569,9 @@ function reportText(report: StructuredReport): string[] {
     report.metadata.ticker,
     report.metadata.verified_model,
   ].filter((value): value is string => value !== null);
-  for (const items of Object.values(report.sections)) {
-    for (const item of items) {
-      if ("label" in item) values.push(item.label, item.value);
-      else values.push(item.text);
-    }
+  for (const item of reportItems(report)) {
+    if ("label" in item) values.push(item.label, item.value);
+    else values.push(item.text);
   }
   return values;
 }
@@ -347,28 +586,28 @@ export function citedSourceNumbers(report: StructuredReport): Set<number> {
   return numbers;
 }
 
-function isUnavailableText(value: string): boolean {
-  return value.startsWith(`${UNAVAILABLE_PREFIX} `) &&
-    (Object.values(UNAVAILABLE_REASONS) as string[]).includes(value.slice(UNAVAILABLE_PREFIX.length + 1));
+export function referencedSourceIds(report: StructuredReport): Set<string> {
+  return new Set(reportItems(report).flatMap((item) => item.source_ids));
 }
 
 function finalReportIsValid(report: StructuredReport, sources: readonly Source[]): boolean {
   const sourceNumbers = new Set(sources.map((source) => source.n));
   const sourceIds = new Set(sources.map((source) => source.id));
   if (sourceNumbers.size !== sources.length || sourceIds.size !== sources.length) return false;
-  for (const text of reportText(report)) {
-    if (!displayTrim(text) || !citationGrammarIsValid(text)) return false;
-    for (const match of text.matchAll(NUMBERED_CITATION)) {
-      const numbers = (match[1] ?? "").split(",").map((number) => Number(number.trim()));
-      if (numbers.some((number) => !sourceNumbers.has(number))) return false;
+  for (const item of reportItems(report)) {
+    if (!item.reason || !item.actor || !item.stage || !item.plan_step) return false;
+    if (item.disposition === "accepted") {
+      if (!item.source_ids.length || item.source_ids.some((id) => !sourceIds.has(id))) return false;
+      const texts = "label" in item ? [item.label, item.value] : [item.text];
+      for (const text of texts) {
+        if (!displayTrim(text) || !citationGrammarIsValid(text)) return false;
+        for (const match of text.matchAll(NUMBERED_CITATION)) {
+          const numbers = (match[1] ?? "").split(",").map((number) => Number(number.trim()));
+          if (numbers.some((number) => !sourceNumbers.has(number))) return false;
+        }
+      }
     }
-  }
-  for (const items of Object.values(report.sections)) {
-    for (const item of items) {
-      if ("label" in item) {
-        if (item.unavailable && !isUnavailableText(item.label) && !isUnavailableText(item.value)) return false;
-      } else if (item.unavailable && !isUnavailableText(item.text)) return false;
-    }
+    if (item.disposition === "rejected" && item.original_text === null) return false;
   }
   return true;
 }
@@ -376,8 +615,13 @@ function finalReportIsValid(report: StructuredReport, sources: readonly Source[]
 export function fallbackReport(
   analysisType: AnalysisType,
   injected: InjectedReportMetadata,
+  executionEvents: readonly TraceEvent[] = [],
 ): StructuredReport {
-  const unavailable = (): ReportBlock[] => [{ text: UNAVAILABLE_TEXT, unavailable: true }];
+  const execution = derivePlanExecution(executionEvents);
+  const fallbackPlan = execution.approved_plan.at(-1)?.text ?? "보고서 구성";
+  const unavailableBlock = (): ReportBlock[] => [normalizedBlock(
+    { text: null, plan_step: fallbackPlan }, [], execution,
+  )];
   const base = {
     schema_version: REPORT_SCHEMA_VERSION,
     metadata: {
@@ -386,16 +630,17 @@ export function fallbackReport(
       report_date: injected.reportDate,
       verified_model: safeUnicodeText(injected.verifiedModel),
     },
+    plan_execution: execution,
   } as const;
   if (analysisType === "report") {
     return {
       ...base,
       format: "A",
       sections: {
-        key_metrics: [{ label: UNAVAILABLE_TEXT, value: UNAVAILABLE_TEXT, unavailable: true }],
-        investment_thesis: unavailable(),
-        upside_factors: unavailable(),
-        key_risks: unavailable(),
+        key_metrics: [normalizedMetric({ label: null, value: null, plan_step: fallbackPlan }, [], execution)],
+        investment_thesis: unavailableBlock(),
+        upside_factors: unavailableBlock(),
+        key_risks: unavailableBlock(),
       },
     };
   }
@@ -403,14 +648,14 @@ export function fallbackReport(
     ...base,
     format: "C",
     sections: {
-      executive_summary: unavailable(),
-      company_business_model: unavailable(),
-      industry_competition: unavailable(),
-      results_financial_condition: unavailable(),
-      valuation: unavailable(),
-      price_technical_analysis: unavailable(),
-      catalysts_and_risks: unavailable(),
-      monitoring_indicators: unavailable(),
+      executive_summary: unavailableBlock(),
+      company_business_model: unavailableBlock(),
+      industry_competition: unavailableBlock(),
+      results_financial_condition: unavailableBlock(),
+      valuation: unavailableBlock(),
+      price_technical_analysis: unavailableBlock(),
+      catalysts_and_risks: unavailableBlock(),
+      monitoring_indicators: unavailableBlock(),
     },
   };
 }
@@ -420,6 +665,7 @@ export function normalizeModelReport(
   analysisType: AnalysisType,
   sources: readonly Source[],
   injected: InjectedReportMetadata,
+  executionEvents: readonly TraceEvent[] = [],
 ): StructuredReport {
   let decoded: unknown;
   try {
@@ -432,9 +678,11 @@ export function normalizeModelReport(
     throw new ReportCompositionError("model output does not match the selected report schema");
   }
   const input = parsed.data;
+  const execution = derivePlanExecution(executionEvents);
   const base = {
     schema_version: REPORT_SCHEMA_VERSION,
     metadata: metadata(input.metadata, injected, sources),
+    plan_execution: execution,
   } as const;
   let report: StructuredReport;
   if (input.format === "A") {
@@ -442,10 +690,10 @@ export function normalizeModelReport(
       ...base,
       format: "A",
       sections: {
-        key_metrics: normalizedMetrics(input.sections.key_metrics, sources),
-        investment_thesis: normalizedBlocks(input.sections.investment_thesis, sources),
-        upside_factors: normalizedBlocks(input.sections.upside_factors, sources),
-        key_risks: normalizedBlocks(input.sections.key_risks, sources),
+        key_metrics: normalizedMetrics(input.sections.key_metrics, sources, execution),
+        investment_thesis: normalizedBlocks(input.sections.investment_thesis, sources, execution),
+        upside_factors: normalizedBlocks(input.sections.upside_factors, sources, execution),
+        key_risks: normalizedBlocks(input.sections.key_risks, sources, execution),
       },
     };
   } else {
@@ -453,14 +701,14 @@ export function normalizeModelReport(
       ...base,
       format: "C",
       sections: {
-        executive_summary: normalizedBlocks(input.sections.executive_summary, sources),
-        company_business_model: normalizedBlocks(input.sections.company_business_model, sources),
-        industry_competition: normalizedBlocks(input.sections.industry_competition, sources),
-        results_financial_condition: normalizedBlocks(input.sections.results_financial_condition, sources),
-        valuation: normalizedBlocks(input.sections.valuation, sources),
-        price_technical_analysis: normalizedBlocks(input.sections.price_technical_analysis, sources),
-        catalysts_and_risks: normalizedBlocks(input.sections.catalysts_and_risks, sources),
-        monitoring_indicators: normalizedBlocks(input.sections.monitoring_indicators, sources),
+        executive_summary: normalizedBlocks(input.sections.executive_summary, sources, execution),
+        company_business_model: normalizedBlocks(input.sections.company_business_model, sources, execution),
+        industry_competition: normalizedBlocks(input.sections.industry_competition, sources, execution),
+        results_financial_condition: normalizedBlocks(input.sections.results_financial_condition, sources, execution),
+        valuation: normalizedBlocks(input.sections.valuation, sources, execution),
+        price_technical_analysis: normalizedBlocks(input.sections.price_technical_analysis, sources, execution),
+        catalysts_and_risks: normalizedBlocks(input.sections.catalysts_and_risks, sources, execution),
+        monitoring_indicators: normalizedBlocks(input.sections.monitoring_indicators, sources, execution),
       },
     };
   }
@@ -552,6 +800,23 @@ export function deterministicSources(turn: "initial" | "followup"): readonly Sou
   ];
 }
 
+export function deterministicExecutionEvents(): TraceEvent[] {
+  const plan = (statuses: PlanStepState["status"][]): TraceEvent => ({
+    type: "plan.updated",
+    steps: ["시장 자료 수집", "공시와 재무 검토", "가치 평가", "보고서 구성"].map(
+      (text, index) => ({ text, status: statuses[index] ?? "pending" }),
+    ),
+  });
+  return [
+    plan(["active", "pending", "pending", "pending"]),
+    { type: "tool.called", call: "call-failed", name: "news", args: {}, label: "뉴스 검색", kind: "data" },
+    { type: "tool.failed", call: "call-failed", error: { kind: "data_no_data", message: "자료 없음" } },
+    plan(["done", "active", "pending", "pending"]),
+    { type: "agent.capped", cap: "steps" },
+    plan(["done", "done", "skipped", "done"]),
+  ];
+}
+
 export function deterministicReportFixture(
   analysisType: AnalysisType,
   verifiedModel = "deterministic-self-test",
@@ -568,38 +833,38 @@ export function deterministicReportFixture(
   const raw = analysisType === "report"
     ? {
         ...common,
-        format: "A",
+        format: "A" as const,
         sections: {
-          key_metrics: [{ label: `${turnLabel} 검증 지표`, value: `100 [${marketEvidence}]` }],
+          key_metrics: [{
+            label: `${turnLabel} 검증 지표`, value: `100달러 [${marketEvidence}]`, plan_step: "시장 자료 수집",
+          }],
           investment_thesis: [{
             text: `${turnLabel} 검증용 투자 의견입니다. [${marketEvidence}, ${filingEvidence}]`,
+            plan_step: "보고서 구성",
           }],
-          upside_factors: [{ text: `${turnLabel} 검증용 상승 요인입니다. [${filingEvidence}]` }],
-          key_risks: [{ text: `${turnLabel} 검증용 핵심 위험입니다. [${marketEvidence}]` }],
+          upside_factors: [{ text: "매출은 900% 증가했습니다.", plan_step: "공시와 재무 검토" }],
+          key_risks: [{ text: "공식 전망 자료를 확보하지 못했습니다.", plan_step: "가치 평가" }],
         },
       }
     : {
         ...common,
-        format: "C",
+        format: "C" as const,
         sections: {
-          executive_summary: [{
-            text: `${turnLabel} 검증용 요약입니다. [${marketEvidence}, ${filingEvidence}]`,
-          }],
-          company_business_model: [{
-            text: `${turnLabel} 검증용 비즈니스 모델입니다. [${filingEvidence}]`,
-          }],
-          industry_competition: [{ text: `${turnLabel} 검증용 산업 분석입니다. [${marketEvidence}]` }],
-          results_financial_condition: [{
-            text: `${turnLabel} 검증용 재무 분석입니다. [${marketEvidence}]`,
-          }],
-          valuation: [{
-            text: `${turnLabel} 검증용 가치 평가입니다. [${marketEvidence}, ${filingEvidence}]`,
-          }],
-          price_technical_analysis: [{ text: `${turnLabel} 검증용 주가 분석입니다. [${marketEvidence}]` }],
-          catalysts_and_risks: [{ text: `${turnLabel} 검증용 촉매 및 위험입니다. [${filingEvidence}]` }],
-          monitoring_indicators: [{
-            text: `${turnLabel} 검증용 모니터링 지표입니다. [${marketEvidence}]`,
-          }],
+          executive_summary: [
+            {
+              text: `${turnLabel} 검증용 요약입니다. [${marketEvidence}, ${filingEvidence}]`,
+              plan_step: "보고서 구성",
+            },
+            { text: "영업이익은 900% 증가했습니다.", plan_step: "공시와 재무 검토" },
+            { text: "경쟁사 전망은 추가 자료가 필요합니다.", plan_step: "가치 평가" },
+          ],
+          company_business_model: [{ text: `비즈니스 모델입니다. [${filingEvidence}]`, plan_step: "공시와 재무 검토" }],
+          industry_competition: [{ text: `산업 분석입니다. [${marketEvidence}]`, plan_step: "시장 자료 수집" }],
+          results_financial_condition: [{ text: `재무 분석입니다. [${filingEvidence}]`, plan_step: "공시와 재무 검토" }],
+          valuation: [{ text: "가치 평가 근거를 확보하지 못했습니다.", plan_step: "가치 평가" }],
+          price_technical_analysis: [{ text: `주가 분석입니다. [${marketEvidence}]`, plan_step: "시장 자료 수집" }],
+          catalysts_and_risks: [{ text: `촉매 및 위험입니다. [${filingEvidence}]`, plan_step: "공시와 재무 검토" }],
+          monitoring_indicators: [{ text: `모니터링 지표입니다. [${marketEvidence}]`, plan_step: "보고서 구성" }],
         },
       };
   return normalizeModelReport(
@@ -607,5 +872,6 @@ export function deterministicReportFixture(
     analysisType,
     sources,
     { reportDate: turn === "followup" ? "2026-01-03" : "2026-01-02", verifiedModel },
+    deterministicExecutionEvents(),
   );
 }

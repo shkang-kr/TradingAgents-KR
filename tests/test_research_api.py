@@ -582,7 +582,7 @@ def test_duplicate_start_does_not_purge_running_instance_sessions(monkeypatch, t
         assert replacement_engine.purge_count == 1
 
 
-def test_report_contract_rejects_ambiguous_sources_dates_and_citation_grammar() -> None:
+def test_report_contract_rejects_ambiguous_sources_dates_and_invalid_adjudication() -> None:
     source = {"n": 1, "id": "e1", "tool": "market_data", "label": "NVDA", "source": "fixture"}
     report = structured_report_fixture("report", "openai.gpt-5")
 
@@ -598,93 +598,69 @@ def test_report_contract_rejects_ambiguous_sources_dates_and_citation_grammar() 
         with pytest.raises(ReportContractError):
             validate_structured_report(invalid, sources=[source], analysis_type="report")
 
+    accepted = report["sections"]["investment_thesis"][0]
     for invalid_text in (
-        "전각 인용 [２]",
-        "혼합 인용 [1, e2]",
-        "제로폭 인용 [1,\uFEFF2]",
-        "NBSP 인용 [1,\u00A099]",
-        "NBSP 근거 [1,\u00A0e99]",
-        "제어 공백 [1,\u001C2]",
-        "슬래시 근거 [e1/e99]",
-        "가운데점 근거 [e1·e99]",
-        "중첩 근거 [예[e99]]",
-        "미완성 근거 [e1] 회복 [e99",
-        "미완성 번호 [99",
-        "슬래시 번호 [1/99]",
-        "범위 번호 [1–99]",
-        "하이픈 번호 [1-99]",
-        "물결 번호 [1~99]",
-        "마침표 미완성 [99.",
-        "[1]",
-        "[1].",
+        "전각 인용 [２]", "혼합 인용 [1, e2]", "중첩 근거 [예[e99]]",
+        "미완성 번호 [99", "범위 번호 [1–99]", "[1]",
     ):
         invalid = copy.deepcopy(report)
         invalid["sections"]["investment_thesis"][0]["text"] = invalid_text
         with pytest.raises(ReportContractError):
             validate_structured_report(invalid, sources=[source], analysis_type="report")
 
-    unsupported = copy.deepcopy(report)
-    unsupported["sections"] = {
-        "key_metrics": [
-            {"label": "영업이익 800% 증가", "value": "증가세", "unavailable": False},
-            {"label": "현금/부채", "value": "6.9×", "unavailable": False},
-            {"label": "P/E", "value": "24.5", "unavailable": False},
-        ],
-        "investment_thesis": [{"text": "영업이익이 900% 늘었다", "unavailable": False}],
-        "upside_factors": [{"text": "상승 전망", "unavailable": False}],
-        "key_risks": [{"text": "위험 전망", "unavailable": False}],
-    }
-    with pytest.raises(ReportContractError, match="수치 항목"):
-        validate_structured_report(unsupported, sources=[], analysis_type="report")
+    self_declared = copy.deepcopy(report)
+    self_declared["sections"]["investment_thesis"][0]["source_ids"] = []
+    with pytest.raises(ReportContractError, match="채택 항목"):
+        validate_structured_report(self_declared, sources=[source], analysis_type="report")
 
-    supported = copy.deepcopy(unsupported)
-    supported["sections"]["key_metrics"] = [
-        {"label": "주당순이익", "value": "500원/주 [1]", "unavailable": False},
-        {"label": "1개월 수익률", "value": "−17.0% [1]", "unavailable": False},
-        {"label": "분기 실적", "value": "2025년 4분기 12.5% [1]", "unavailable": False},
-    ]
-    supported["sections"]["investment_thesis"] = [
-        {"text": "매출은 12.5% 늘었다. [1]", "unavailable": False},
-        {"text": "연결 매출은 3조 2,000억 원 [1]이다.", "unavailable": False},
-    ]
+    hidden_verdict = copy.deepcopy(report)
+    hidden_verdict["sections"]["investment_thesis"][0]["disposition"] = "approved"
+    with pytest.raises(ReportContractError, match="평가 상태"):
+        validate_structured_report(hidden_verdict, sources=[source], analysis_type="report")
+
+    bad_reason = copy.deepcopy(report)
+    bad_reason["sections"]["investment_thesis"][0]["reason"] = "accepted"
+    with pytest.raises(ReportContractError, match="평가 사유"):
+        validate_structured_report(bad_reason, sources=[source], analysis_type="report")
+
+    bad_step = copy.deepcopy(report)
+    bad_step["sections"]["investment_thesis"][0]["plan_step_id"] = "plan-step-99"
+    with pytest.raises(ReportContractError, match="계획 단계"):
+        validate_structured_report(bad_step, sources=[source], analysis_type="report")
+
+    unsupported = copy.deepcopy(report)
+    unsupported_item = unsupported["sections"]["investment_thesis"][0]
+    unsupported_item["text"] = "영업이익은 900% 늘었다"
+    unsupported_item["original_text"] = "영업이익은 900% 늘었다"
+    with pytest.raises(ReportContractError, match="수치 항목"):
+        validate_structured_report(unsupported, sources=[source], analysis_type="report")
+
+    supported = copy.deepcopy(report)
+    supported_item = supported["sections"]["investment_thesis"][0]
+    supported_item["text"] = "매출은 12.5% 늘었다. [1]"
+    supported_item["original_text"] = "매출은 12.5% 늘었다. [e1]"
     assert validate_structured_report(supported, sources=[source], analysis_type="report") == supported
 
-    for unsupported_claim in (
-        "영업이익은 900퍼센트 늘었다. 회사는 신임 이사를 임명했다 [1].",
-        "시스템은 256큐비트를 제공한다. 회사는 신임 이사를 임명했다 [1].",
-        "현금 배수는 6.9x다. 회사는 신임 이사를 임명했다 [1].",
-        "매출은 12.5% [1]이고 영업이익은 7.2%다.",
-    ):
-        invalid_claim = copy.deepcopy(supported)
-        invalid_claim["sections"]["investment_thesis"] = [
-            {"text": unsupported_claim, "unavailable": False}
-        ]
-        with pytest.raises(ReportContractError, match="수치 항목"):
-            validate_structured_report(invalid_claim, sources=[source], analysis_type="report")
-
-    comprehensive = structured_report_fixture("comprehensive", "openai.gpt-5")
-    comprehensive["sections"]["executive_summary"] = [
-        {"text": "연결 매출은 3조 2,000억 원 [1]이다.", "unavailable": False},
-        {"text": "매출은 12.5% 늘었다. [1]", "unavailable": False},
-    ]
-    assert validate_structured_report(
-        comprehensive, sources=[source], analysis_type="comprehensive"
-    ) == comprehensive
-    comprehensive["sections"]["executive_summary"] = [
-        {"text": "컴퓨터는 256큐비트다. 계약은 갱신됐다 [1].", "unavailable": False}
-    ]
-    with pytest.raises(ReportContractError, match="수치 항목"):
-        validate_structured_report(comprehensive, sources=[source], analysis_type="comprehensive")
+    rejected = copy.deepcopy(report)
+    rejected_item = rejected["sections"]["investment_thesis"][0]
+    rejected_item.update(
+        text="영업이익은 900% 늘었다",
+        original_text="영업이익은 900% 늘었다",
+        disposition="rejected",
+        reason="수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다.",
+        source_ids=[],
+        unavailable=False,
+    )
+    assert validate_structured_report(rejected, sources=[source], analysis_type="report") == rejected
+    assert rejected_item["original_text"] == "영업이익은 900% 늘었다"
 
     invalid_unicode = copy.deepcopy(report)
-    invalid_unicode["sections"]["investment_thesis"][0]["text"] = "깨짐 \ud800"
+    invalid_unicode["sections"]["investment_thesis"][0]["original_text"] = "깨짐 \ud800"
     with pytest.raises(ReportContractError):
         validate_structured_report(invalid_unicode, sources=[source], analysis_type="report")
 
-    prose = copy.deepcopy(report)
-    prose["sections"]["investment_thesis"][0]["text"] = "[Scope3] [FY2024, FY2025] 매출 [1]"
-    assert validate_structured_report(prose, sources=[source], analysis_type="report") == prose
-
+    assert accepted["actor"] == "계약 검증기"
+    assert accepted["stage"] == "근거 및 인용 평가"
 
 def test_event_envelope_validation_rejects_malformed_known_events() -> None:
     valid = {

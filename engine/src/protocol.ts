@@ -5,7 +5,7 @@ import type { Event, EventEnvelope } from "../vendor/tradingagents/src/contracts
 import { EVENT_SCHEMA_VERSION } from "../vendor/tradingagents/src/contracts/events.js";
 import { message } from "../vendor/tradingagents/src/contracts/messages.js";
 import {
-  DETERMINISTIC_SOURCES,
+  deterministicExecutionEvents,
   deterministicReportFixture,
   deterministicSources,
   reportPlainText,
@@ -43,15 +43,9 @@ export function selfTestTurnEvents(
     const filing = sources[1];
     if (!market || !filing) throw new Error("deterministic sources are incomplete");
     const report = deterministicReportFixture(outputIntent, verifiedModel, fixtureTurn);
+    const execution = deterministicExecutionEvents() as WebEvent[];
     return envelopes("t3", [
       { type: "turn.started", question: message("app.runPlan"), mode: "auto" },
-      {
-        type: "plan.updated",
-        steps: [
-          { text: "시장과 기업 자료 수집", status: "active" },
-          { text: "투자 논점 종합", status: "pending" },
-        ],
-      },
       {
         type: "agent.started",
         agent: "main",
@@ -59,6 +53,9 @@ export function selfTestTurnEvents(
         tier: "deep",
         model: verifiedModel,
       },
+      execution[0] as WebEvent,
+      execution[1] as WebEvent,
+      execution[2] as WebEvent,
       {
         type: "tool.called",
         call: "call-1",
@@ -93,14 +90,9 @@ export function selfTestTurnEvents(
         evidence: filing.id,
         asOf: filing.asOf,
       },
-      {
-        type: "plan.updated",
-        steps: [
-          { text: "시장과 기업 자료 수집", status: "done" },
-          { text: "투자 논점 종합", status: "done" },
-        ],
-      },
-      { type: "agent.completed", report: "검증용 종합 분석 완료" },
+      execution[3] as WebEvent,
+      execution[4] as WebEvent,
+      execution[5] as WebEvent,
       {
         type: "turn.completed",
         answer: reportPlainText(report),
@@ -146,7 +138,6 @@ export function selfTestTurnEvents(
 
 export function selfTestEvents(): WebEventEnvelope[] {
   let seq = 0;
-  const report = deterministicReportFixture("comprehensive");
   const envelope = (turn: string, event: WebEvent, run?: string): WebEventEnvelope => ({
     v: EVENT_SCHEMA_VERSION,
     seq: seq++,
@@ -156,6 +147,11 @@ export function selfTestEvents(): WebEventEnvelope[] {
     ...(run ? { run } : {}),
     event,
   });
+  const approval = selfTestTurnEvents(
+    "NVDA를 종합 분석해 줘",
+    "approve",
+    "comprehensive",
+  ).map((item) => item.event);
   return [
     envelope("t1", { type: "session.started", model: "deterministic-self-test", version: "1.0.2-web" }),
     envelope("t1", { type: "turn.started", question: "NVDA를 종합 분석해 줘", mode: "plan" }),
@@ -187,56 +183,7 @@ export function selfTestEvents(): WebEventEnvelope[] {
       usage: ZERO_USAGE,
       durationMs: 1,
     }),
-    envelope("t3", { type: "turn.started", question: message("app.runPlan"), mode: "auto" }),
-    envelope("t3", {
-      type: "agent.started",
-      agent: "main",
-      label: "종합 분석",
-      tier: "deep",
-      model: "deterministic-self-test",
-    }, "t3.main"),
-    envelope("t3", {
-      type: "tool.called",
-      call: "call-1",
-      name: "price_history",
-      args: { symbol: "NVDA" },
-      label: "NVDA 가격 이력",
-      kind: "data",
-    }, "t3.main"),
-    envelope("t3", {
-      type: "tool.completed",
-      call: "call-1",
-      summary: "검증용 시장 자료",
-      chars: 10,
-      source: "self-test-market",
-      evidence: "e1",
-      asOf: "2026-01-02",
-    }, "t3.main"),
-    envelope("t3", {
-      type: "tool.called",
-      call: "call-2",
-      name: "filings",
-      args: { symbol: "NVDA" },
-      label: "NVIDIA 공시",
-      kind: "data",
-    }, "t3.main"),
-    envelope("t3", {
-      type: "tool.completed",
-      call: "call-2",
-      summary: "검증용 공시 자료",
-      chars: 10,
-      source: "self-test-filing",
-      evidence: "e2",
-      asOf: "2026-01-02",
-    }, "t3.main"),
-    envelope("t3", {
-      type: "turn.completed",
-      answer: reportPlainText(report),
-      report,
-      sources: [...DETERMINISTIC_SOURCES],
-      usage: ZERO_USAGE,
-      durationMs: 2,
-    }),
+    ...approval.map((event) => envelope("t3", event, "t3.main")),
     envelope("t4", { type: "turn.started", question: "핵심 위험만 다시 설명해 줘", mode: "auto" }),
     envelope("t4", {
       type: "turn.completed",

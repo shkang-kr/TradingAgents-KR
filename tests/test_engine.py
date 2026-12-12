@@ -32,8 +32,9 @@ def test_self_test_emits_complete_schema_v1_flow() -> None:
     events = [validate_event_envelope(json.loads(line)) for line in result.stdout.splitlines()]
     assert events and all(event["v"] == 1 for event in events)
     types = [event["event"]["type"] for event in events]
-    assert types.count("plan.updated") == 2
+    assert types.count("plan.updated") >= 5
     assert "tool.called" in types and "tool.completed" in types
+    assert "tool.failed" in types and "agent.capped" in types
     completed = [event for event in events if event["event"]["type"] == "turn.completed"]
     approved = [event["event"] for event in completed if event["event"].get("report")]
     assert len(approved) == 1
@@ -50,18 +51,23 @@ def test_typescript_blank_normalization_passes_python_contract() -> None:
     script = r'''
 import { normalizeModelReport } from "./engine/src/report-contract.ts";
 const raw = {
-  schema_version: 1,
+  schema_version: 2,
   format: "A",
   metadata: { company: "NVIDIA", ticker: "NVDA" },
   sections: {
-    key_metrics: [{ label: "검증", value: "100" }],
-    investment_thesis: [{ text: "깨짐 \uD800 정상 😀" }],
-    upside_factors: [{ text: "상승" }],
-    key_risks: [{ text: "\u0085" }],
+    key_metrics: [{ label: "검증", value: "100 [e1]", plan_step: "보고서 구성" }],
+    investment_thesis: [{ text: "깨짐 \uD800 정상 😀 [e1]", plan_step: "보고서 구성" }],
+    upside_factors: [{ text: "상승 [e1]", plan_step: "보고서 구성" }],
+    key_risks: [{ text: "\u0085", plan_step: "보고서 구성" }],
   },
 };
+const sources = [{n: 1, id: "e1", tool: "fixture", label: "fixture", source: "fixture"}];
+const events = [
+  {type: "plan.updated", steps: [{text: "보고서 구성", status: "active"}]},
+  {type: "plan.updated", steps: [{text: "보고서 구성", status: "done"}]},
+];
 console.log(JSON.stringify(normalizeModelReport(
-  JSON.stringify(raw), "report", [], { reportDate: "2026-01-02", verifiedModel: "verified-model" }
+  JSON.stringify(raw), "report", sources, { reportDate: "2026-01-02", verifiedModel: "verified-model" }, events
 )));
 '''
     result = subprocess.run(
@@ -72,15 +78,53 @@ console.log(JSON.stringify(normalizeModelReport(
         check=True,
     )
     report = json.loads(result.stdout)
+    source = {"n": 1, "id": "e1", "tool": "fixture", "label": "fixture", "source": "fixture"}
     validated = validate_structured_report(
         report,
-        sources=[],
+        sources=[source],
         analysis_type="report",
         verified_model="verified-model",
     )
-    assert validated["sections"]["key_risks"] == [{"text": UNAVAILABLE_TEXT, "unavailable": True}]
-    assert validated["sections"]["investment_thesis"][0]["text"] == "깨짐 � 정상 😀"
+    risk = validated["sections"]["key_risks"][0]
+    assert risk["text"] == UNAVAILABLE_TEXT
+    assert risk["disposition"] == "unverified"
+    assert validated["sections"]["investment_thesis"][0]["text"] == "깨짐 � 정상 😀 [1]"
     json.dumps({"event": {"report": validated}}, ensure_ascii=False).encode("utf-8")
+
+
+def test_typescript_and_python_accept_same_canonical_mixed_payload() -> None:
+    script = r'''
+import { readFileSync } from "node:fs";
+import { normalizeModelReport } from "./engine/src/report-contract.ts";
+const fixture = JSON.parse(readFileSync("./tests/fixtures/research-adjudication-mixed.json", "utf8"));
+for (const [format, analysisType] of [["A", "report"], ["C", "comprehensive"]]) {
+  const report = normalizeModelReport(
+    JSON.stringify(fixture.raw_reports[format]), analysisType, fixture.sources,
+    {reportDate: "2026-01-02", verifiedModel: "verified-model"}, fixture.execution_events,
+  );
+  console.log(JSON.stringify(report));
+}
+'''
+    result = subprocess.run(
+        [str(ROOT / "engine" / "node_modules" / ".bin" / "bun"), "-e", script],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    fixture = json.loads((ROOT / "tests" / "fixtures" / "research-adjudication-mixed.json").read_text())
+    reports = [json.loads(line) for line in result.stdout.splitlines()]
+    for report, analysis_type in zip(reports, ("report", "comprehensive"), strict=True):
+        validated = validate_structured_report(
+            report,
+            sources=fixture["sources"],
+            analysis_type=analysis_type,
+            verified_model="verified-model",
+        )
+        items = [item for section in validated["sections"].values() for item in section]
+        assert {item["disposition"] for item in items} == {"accepted", "rejected", "unverified"}
+        assert all(item["original_text"] is not None for item in items)
+        assert [item["actor"] for item in items] == ["계약 검증기"] * len(items)
 
 
 def _frame_engine(tmp_path: Path, text_size: int) -> Path:
@@ -119,7 +163,7 @@ import sys
 command = json.loads(sys.stdin.readline())
 text = "x" * TEXT_SIZE
 report = {
-    "schema_version": 1,
+    "schema_version": 2,
     "format": "A",
     "metadata": {
         "company": "NVIDIA",
@@ -127,11 +171,40 @@ report = {
         "report_date": "2026-01-02",
         "verified_model": "verified-model",
     },
+    "plan_execution": {
+        "approved_plan": [{"id": "plan-step-1", "text": "보고서 구성"}],
+        "completed_steps": [{
+            "plan_step_id": "plan-step-1", "plan_step": "보고서 구성", "detail": "보고서 구성",
+            "reason": None, "actor": "조사 에이전트", "stage": "리서치 실행",
+        }],
+        "failed_steps": [], "capped_steps": [], "skipped_steps": [],
+    },
     "sections": {
-        "key_metrics": [{"label": "검증", "value": text, "unavailable": False}],
-        "investment_thesis": [{"text": text, "unavailable": False}],
-        "upside_factors": [{"text": "상승", "unavailable": False}],
-        "key_risks": [{"text": "위험", "unavailable": False}],
+        "key_metrics": [{
+            "label": "검증", "value": text, "original_text": "검증: " + text,
+            "original_label": "검증", "original_value": text,
+            "disposition": "unverified", "reason": "주장을 확인할 근거가 제공되지 않았습니다.",
+            "actor": "계약 검증기", "stage": "근거 및 인용 평가", "source_ids": [],
+            "plan_step": "보고서 구성", "plan_step_id": "plan-step-1", "unavailable": True,
+        }],
+        "investment_thesis": [{
+            "text": text, "original_text": text, "disposition": "unverified",
+            "reason": "주장을 확인할 근거가 제공되지 않았습니다.", "actor": "계약 검증기",
+            "stage": "근거 및 인용 평가", "source_ids": [], "plan_step": "보고서 구성",
+            "plan_step_id": "plan-step-1", "unavailable": True,
+        }],
+        "upside_factors": [{
+            "text": "상승", "original_text": "상승", "disposition": "unverified",
+            "reason": "주장을 확인할 근거가 제공되지 않았습니다.", "actor": "계약 검증기",
+            "stage": "근거 및 인용 평가", "source_ids": [], "plan_step": "보고서 구성",
+            "plan_step_id": "plan-step-1", "unavailable": True,
+        }],
+        "key_risks": [{
+            "text": "위험", "original_text": "위험", "disposition": "unverified",
+            "reason": "주장을 확인할 근거가 제공되지 않았습니다.", "actor": "계약 검증기",
+            "stage": "근거 및 인용 평가", "source_ids": [], "plan_step": "보고서 구성",
+            "plan_step_id": "plan-step-1", "unavailable": True,
+        }],
     },
 }
 event = {
