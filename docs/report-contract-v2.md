@@ -29,7 +29,6 @@ TradingAgents Web은 모델이 만든 조사 결과를 바로 보고서로 표�
 ```json
 {
   "schema_version": 2,
-  "format": "A",
   "metadata": {
     "company": "NVIDIA [2]",
     "ticker": "NVDA",
@@ -37,36 +36,162 @@ TradingAgents Web은 모델이 만든 조사 결과를 바로 보고서로 표�
     "verified_model": "openai.gpt-5"
   },
   "one_line_summary": {
-    "text": "검증된 자료에 따르면 성장성과 위험을 함께 봐야 합니다. [1]",
-    "original_text": "검증된 자료에 따르면 성장성과 위험을 함께 봐야 합니다. [e1]",
+    "text": "초기 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [1, 2]",
+    "original_text": "초기 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [e1, e2]",
     "disposition": "accepted",
     "reason": "근거와 인용 형식을 확인했습니다.",
     "actor": "계약 검증기",
     "stage": "근거 및 인용 평가",
-    "source_ids": ["e1"],
+    "source_ids": [
+      "e1",
+      "e2"
+    ],
     "plan_step": "보고서 구성",
     "plan_step_id": "plan-step-4",
     "unavailable": false
   },
   "plan_execution": {
-    "approved_plan": [{"id": "plan-step-1", "text": "시장 자료 수집"}],
-    "completed_steps": [{
-      "plan_step_id": "plan-step-1",
-      "plan_step": "시장 자료 수집",
-      "detail": "완료",
-      "reason": null,
-      "actor": "TradingAgents 실행 이벤트",
-      "stage": "계획 실행"
-    }],
-    "failed_steps": [],
-    "capped_steps": [],
-    "skipped_steps": []
+    "approved_plan": [
+      {
+        "id": "plan-step-1",
+        "text": "시장 자료 수집"
+      },
+      {
+        "id": "plan-step-2",
+        "text": "공시와 재무 검토"
+      },
+      {
+        "id": "plan-step-3",
+        "text": "가치 평가"
+      },
+      {
+        "id": "plan-step-4",
+        "text": "보고서 구성"
+      }
+    ],
+    "completed_steps": [
+      {
+        "plan_step_id": "plan-step-1",
+        "plan_step": "시장 자료 수집",
+        "detail": "시장 자료 수집",
+        "reason": null,
+        "actor": "조사 에이전트",
+        "stage": "리서치 실행"
+      },
+      {
+        "plan_step_id": "plan-step-2",
+        "plan_step": "공시와 재무 검토",
+        "detail": "공시와 재무 검토",
+        "reason": null,
+        "actor": "조사 에이전트",
+        "stage": "리서치 실행"
+      },
+      {
+        "plan_step_id": "plan-step-4",
+        "plan_step": "보고서 구성",
+        "detail": "보고서 구성",
+        "reason": null,
+        "actor": "조사 에이전트",
+        "stage": "리서치 실행"
+      }
+    ],
+    "failed_steps": [
+      {
+        "plan_step_id": "plan-step-1",
+        "plan_step": "시장 자료 수집",
+        "detail": "뉴스 검색",
+        "reason": "조사 도구가 결과를 반환하지 못했습니다.",
+        "actor": "조사 도구",
+        "stage": "리서치 실행"
+      }
+    ],
+    "capped_steps": [
+      {
+        "plan_step_id": "plan-step-2",
+        "plan_step": "공시와 재무 검토",
+        "detail": "Equity Research",
+        "reason": "실행 한도에 도달해 조사가 제한되었습니다.",
+        "actor": "조사 에이전트",
+        "stage": "리서치 실행"
+      }
+    ],
+    "skipped_steps": [
+      {
+        "plan_step_id": "plan-step-3",
+        "plan_step": "가치 평가",
+        "detail": "가치 평가",
+        "reason": "계획 실행 중 이 단계를 건너뛰었습니다.",
+        "actor": "조사 에이전트",
+        "stage": "리서치 실행"
+      }
+    ]
   },
+  "format": "A",
   "sections": {
-    "key_metrics": [],
-    "investment_thesis": [],
-    "upside_factors": [],
-    "key_risks": []
+    "key_metrics": [
+      {
+        "label": "초기 검증 지표",
+        "value": "100달러 [1]",
+        "original_text": "초기 검증 지표: 100달러 [e1]",
+        "original_label": "초기 검증 지표",
+        "original_value": "100달러 [e1]",
+        "disposition": "accepted",
+        "reason": "근거와 인용 형식을 확인했습니다.",
+        "actor": "계약 검증기",
+        "stage": "근거 및 인용 평가",
+        "source_ids": [
+          "e1"
+        ],
+        "plan_step": "시장 자료 수집",
+        "plan_step_id": "plan-step-1",
+        "unavailable": false
+      }
+    ],
+    "investment_thesis": [
+      {
+        "text": "초기 검증용 투자 의견입니다. [1, 2]",
+        "original_text": "초기 검증용 투자 의견입니다. [e1, e2]",
+        "disposition": "accepted",
+        "reason": "근거와 인용 형식을 확인했습니다.",
+        "actor": "계약 검증기",
+        "stage": "근거 및 인용 평가",
+        "source_ids": [
+          "e1",
+          "e2"
+        ],
+        "plan_step": "보고서 구성",
+        "plan_step_id": "plan-step-4",
+        "unavailable": false
+      }
+    ],
+    "upside_factors": [
+      {
+        "text": "매출은 900% 증가했습니다.",
+        "original_text": "매출은 900% 증가했습니다.",
+        "disposition": "rejected",
+        "reason": "수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다.",
+        "actor": "계약 검증기",
+        "stage": "근거 및 인용 평가",
+        "source_ids": [],
+        "plan_step": "공시와 재무 검토",
+        "plan_step_id": "plan-step-2",
+        "unavailable": false
+      }
+    ],
+    "key_risks": [
+      {
+        "text": "공식 전망 자료를 확보하지 못했습니다.",
+        "original_text": "공식 전망 자료를 확보하지 못했습니다.",
+        "disposition": "unverified",
+        "reason": "주장을 확인할 근거가 제공되지 않았습니다.",
+        "actor": "계약 검증기",
+        "stage": "근거 및 인용 평가",
+        "source_ids": [],
+        "plan_step": "가치 평가",
+        "plan_step_id": "plan-step-3",
+        "unavailable": true
+      }
+    ]
   }
 }
 ```
@@ -98,7 +223,9 @@ TradingAgents Web은 모델이 만든 조사 결과를 바로 보고서로 표�
 
 ## 계획 실행 상태
 
-`plan_execution`은 모델 문구가 아니라 실제 `plan.updated`, `tool.failed`, `agent.capped` 등 실행 이벤트에서 파생합니다.
+`plan_execution`은 모델 문구가 아니라 실제 `plan.updated`, `tool.failed`, `agent.capped` 등 실행 이벤트에서 파생합니다. 승인 순간의 각 단계는 안정된 `plan-step-N` ID로 잠기며, 실행 중에는 도구·에이전트가 시작될 때의 ID를 끝까지 유지합니다. 지연된 완료·실패·제한 이벤트를 그때 활성화된 다른 단계에 다시 붙이지 않습니다. 시작 ID가 없는 종료 이벤트는 현재 활성 단계라고 추측하지 않습니다. 실행 중 실제 범위가 달라지면 문구나 순서로 자동 치환하지 않고 수정된 계획을 다시 제시해 사용자 승인을 받습니다.
+
+화면의 전문 역할명은 `Equity Research`를 `기업 분석`, `Quant Research`를 `가격·정량 분석`, `Macro Strategy`를 `거시환경 분석`, `Risk Analysis`를 `위험 분석`, Bull/Bear 검토를 `시나리오·논지 검증`, `Report Synthesis`를 `보고서 구성`으로 표시합니다.
 
 - `approved_plan`: 승인 시점의 계획과 안정된 `plan-step-N` ID
 - `completed_steps`: 최종 이벤트에서 완료된 계획 단계

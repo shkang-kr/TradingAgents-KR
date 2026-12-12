@@ -108,6 +108,12 @@ class ResearchStateError(RuntimeError):
     pass
 
 
+class ApprovedPlanChanged(RuntimeError):
+    def __init__(self, steps: list[dict[str, Any]]) -> None:
+        super().__init__("approved plan changed during execution")
+        self.steps = steps
+
+
 class ResearchManager:
     def __init__(self, engine: ResearchEngine, *, max_inactive: int = 20) -> None:
         if max_inactive < 1:
@@ -220,6 +226,7 @@ class ResearchManager:
 
     async def _run(self, research: Research, *, question: str, phase: str, next_state: str) -> None:
         failed = False
+        approved_plan_changed = False
         held_completion: dict[str, Any] | None = None
         held_report: dict[str, Any] | None = None
         held_sources: list[dict[str, Any]] = []
@@ -228,12 +235,25 @@ class ResearchManager:
         open_agents: set[str] = set()
 
         async def on_event(envelope: dict[str, Any]) -> None:
-            nonlocal failed, held_completion, held_report, held_sources, held_answer
+            nonlocal failed, approved_plan_changed, held_completion, held_report, held_sources, held_answer
             envelope = _utf8_safe(envelope)
             event = envelope["event"]
             event_type = event["type"]
             if event_type == "plan.updated":
-                research.plan_steps = self._aligned_plan_steps(research, event["steps"])
+                try:
+                    research.plan_steps = self._aligned_plan_steps(research, event["steps"])
+                except ApprovedPlanChanged as change:
+                    approved_plan_changed = True
+                    research.plan_steps = [
+                        {"text": step["text"], "status": "pending"}
+                        for step in change.steps
+                    ]
+                    research.plan = [step["text"] for step in research.plan_steps]
+                    research.approved_plan = []
+                    research.approved_plan_steps = []
+                    research.activity = {}
+                    raise BridgeError("승인 후 조사 계획이 변경되었습니다") from change
+                event["steps"] = copy.deepcopy(research.plan_steps)
                 research.plan = [step["text"] for step in research.plan_steps]
             elif event_type == "agent.started":
                 activity_id = str(envelope.get("run") or f"agent:{event.get('agent', 'unknown')}")
@@ -258,7 +278,7 @@ class ResearchManager:
                     "kind": "agent",
                     "id": activity_id,
                     "status": status,
-                    "plan_step_ids": previous.get("plan_step_ids") or self._active_plan_step_ids(research),
+                    "plan_step_ids": previous.get("plan_step_ids", []),
                     "event": {**previous_event, **event},
                 }
             elif event_type == "tool.called" and isinstance(event.get("call"), str):
@@ -280,7 +300,7 @@ class ResearchManager:
                     "kind": "tool",
                     "id": call,
                     "status": "done" if event_type == "tool.completed" else "failed",
-                    "plan_step_ids": previous.get("plan_step_ids") or self._active_plan_step_ids(research),
+                    "plan_step_ids": previous.get("plan_step_ids", []),
                     "event": {**previous_event, **event},
                 }
             elif event_type == "turn.completed" and phase == "approve":
@@ -352,8 +372,8 @@ class ResearchManager:
                     raise BridgeError("조사 계획 상태가 완료되지 않았습니다")
                 plan_execution = self._derive_plan_execution(research)
                 report_plan = held_report.get("plan_execution")
-                if not isinstance(report_plan, dict) or report_plan.get("approved_plan") != plan_execution["approved_plan"]:
-                    raise BridgeError("승인된 조사 계획과 보고서 연결이 일치하지 않습니다")
+                if report_plan != plan_execution:
+                    raise BridgeError("조사 계획 실행 결과와 보고서 연결이 일치하지 않습니다")
                 research.answer = held_answer
                 research.report = held_report
                 research.sources = held_sources
@@ -376,20 +396,30 @@ class ResearchManager:
             research.report_ready = False
             await research.publish({"type": "web.state", "state": "cancelled", "phase": phase})
         except BridgeError:
-            research.state = "error"
             research.report = None
             research.sources = []
             research.answer = None
             research.adjudication = None
             research.adjudication_ready = False
             research.report_ready = False
-            await research.publish(
-                {
-                    "type": "web.error",
-                    "message": "분석 엔진 요청을 완료하지 못했습니다.",
-                }
-            )
-            await research.publish({"type": "web.state", "state": "error", "phase": phase})
+            if approved_plan_changed:
+                research.state = "awaiting_approval"
+                await research.publish(
+                    {
+                        "type": "web.notice",
+                        "message": "조사 범위가 달라져 수정된 계획을 다시 확인해 주세요.",
+                    }
+                )
+                await research.publish(self._state_event(research))
+            else:
+                research.state = "error"
+                await research.publish(
+                    {
+                        "type": "web.error",
+                        "message": "분석 엔진 요청을 완료하지 못했습니다.",
+                    }
+                )
+                await research.publish({"type": "web.state", "state": "error", "phase": phase})
         finally:
             research.active = False
             research.last_accessed_at = datetime.now(UTC)
@@ -407,17 +437,16 @@ class ResearchManager:
             await self.engine.delete_session(session)
 
     def _aligned_plan_steps(self, research: Research, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        aligned: list[dict[str, Any]] = []
-        approved_by_text = {step["text"]: step["id"] for step in research.approved_plan_steps}
-        for index, step in enumerate(steps):
-            item = dict(step)
-            identifier = approved_by_text.get(item.get("text"))
-            if identifier is None and index < len(research.approved_plan_steps):
-                identifier = research.approved_plan_steps[index]["id"]
-            if identifier is not None:
-                item["id"] = identifier
-            aligned.append(item)
-        return aligned
+        if research.approved_plan_steps:
+            approved_texts = [step["text"] for step in research.approved_plan_steps]
+            incoming_texts = [step.get("text") for step in steps]
+            if incoming_texts != approved_texts:
+                raise ApprovedPlanChanged([dict(step) for step in steps])
+            return [
+                {**dict(step), "id": approved["id"]}
+                for step, approved in zip(steps, research.approved_plan_steps, strict=True)
+            ]
+        return [dict(step) for step in steps]
 
     def _active_plan_step_ids(self, research: Research) -> list[str]:
         return [
@@ -457,16 +486,11 @@ class ResearchManager:
                     outcome(identifier, detail=by_id[identifier], reason=None, actor="조사 에이전트")
                 )
             elif step.get("status") == "skipped":
-                reason = step.get("reason")
                 skipped.append(
                     outcome(
                         identifier,
                         detail=by_id[identifier],
-                        reason=(
-                            reason
-                            if isinstance(reason, str) and reason.strip()
-                            else "완료 여부를 확인할 수 없어 건너뛰었습니다."
-                        ),
+                        reason="계획 실행 중 이 단계를 건너뛰었습니다.",
                         actor="조사 에이전트",
                     )
                 )
@@ -477,24 +501,40 @@ class ResearchManager:
             for activity in research.activity.values():
                 if activity.get("status") != status:
                     continue
+                event = activity.get("event", {})
                 for identifier in activity.get("plan_step_ids", []):
                     if identifier not in by_id or identifier in seen:
                         continue
                     seen.add(identifier)
                     if status == "failed":
+                        is_tool = activity.get("kind") == "tool"
+                        detail = event.get("label")
                         results.append(
                             outcome(
                                 identifier,
-                                detail="조사 활동 실패",
-                                reason="일부 조사 활동이 결과를 반환하지 못했습니다.",
-                                actor="조사 도구" if activity.get("kind") == "tool" else "조사 에이전트",
+                                detail=(
+                                    detail
+                                    if isinstance(detail, str) and detail
+                                    else "조사 에이전트 실행"
+                                ),
+                                reason=(
+                                    "조사 도구가 결과를 반환하지 못했습니다."
+                                    if is_tool
+                                    else "조사 에이전트가 결과를 반환하지 못했습니다."
+                                ),
+                                actor="조사 도구" if is_tool else "조사 에이전트",
                             )
                         )
                     else:
+                        detail = event.get("label")
                         results.append(
                             outcome(
                                 identifier,
-                                detail="조사 에이전트 실행",
+                                detail=(
+                                    detail
+                                    if isinstance(detail, str) and detail
+                                    else "조사 에이전트 실행"
+                                ),
                                 reason="실행 한도에 도달해 조사가 제한되었습니다.",
                                 actor="조사 에이전트",
                             )

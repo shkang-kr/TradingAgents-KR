@@ -246,7 +246,10 @@ async function runTurn(command: Command): Promise<void> {
   try {
     for await (const event of turn.events) {
       if (phase === "approve") {
-        executionEvents.push(event.event as unknown as { type?: unknown; [key: string]: unknown });
+        executionEvents.push({
+          ...(event.event as unknown as { type?: unknown; [key: string]: unknown }),
+          ...(event.run ? { event_run: event.run } : {}),
+        });
       }
       if (phase === "approve" && event.event.type === "turn.completed") {
         const report = normalizeModelReport(

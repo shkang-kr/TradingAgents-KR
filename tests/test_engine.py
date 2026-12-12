@@ -18,6 +18,7 @@ from tradingagents_web.bridge import (
     EngineBridge,
     validate_event_envelope,
 )
+from tradingagents_web.private_file import write_private_json
 from tradingagents_web.report_contract import (
     UNAVAILABLE_TEXT,
     validate_structured_report,
@@ -46,6 +47,67 @@ def test_self_test_emits_complete_schema_v1_flow() -> None:
     assert len(approved[0].get("sources", [])) == 2
     assert events[-2]["event"]["type"] == "turn.started"
     assert result.stderr == ""
+
+
+def test_deterministic_subprocess_reaches_dashboard_and_report_gate(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("TRADINGAGENTS_WEB_ENGINE_SELF_TEST", "1")
+    write_private_json(
+        tmp_path / "credentials.json",
+        {
+            "model": "sentinel-model-secret",
+            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "modelName": "openai.gpt-5",
+        },
+    )
+
+    async def scenario() -> tuple[str, bool, bool, list[dict]]:
+        manager = ResearchManager(EngineBridge(tmp_path, executable=ENGINE))
+        await manager.start()
+        research = await manager.create(
+            owner="owner",
+            question="NVDA를 종합 분석해 줘",
+            model={
+                "model": "openai.gpt-5",
+                "baseURL": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            },
+            analysis_type="comprehensive",
+        )
+        assert research.task is not None
+        await research.task
+        await manager.revise(research, "위험 요인을 먼저 검토해 줘")
+        assert research.task is not None
+        await research.task
+        approved_steps = [dict(step) for step in research.plan_steps]
+        await manager.approve(research)
+        assert research.task is not None
+        await research.task
+        assert research.state == "adjudication_ready"
+        assert research.adjudication_ready is True
+        assert research.report_ready is False
+        assert research.adjudication is not None
+        assert research.adjudication["plan_execution"] == research.report["plan_execution"]
+        assert [step["id"] for step in research.plan_steps] == [
+            f"plan-step-{index}" for index in range(1, 5)
+        ]
+        assert [step["text"] for step in research.plan_steps] == [
+            step["text"] for step in approved_steps
+        ]
+        await manager.generate_report(research)
+        result = (
+            research.state,
+            research.adjudication_ready,
+            research.report_ready,
+            [item.data for item in research.events],
+        )
+        await manager.close()
+        return result
+
+    state, adjudication_ready, report_ready, events = asyncio.run(scenario())
+    assert state == "ready_for_followup"
+    assert adjudication_ready is True
+    assert report_ready is True
+    assert any(event.get("state") == "adjudication_ready" for event in events)
+    assert events[-1]["state"] == "ready_for_followup"
 
 
 def test_typescript_blank_normalization_passes_python_contract() -> None:

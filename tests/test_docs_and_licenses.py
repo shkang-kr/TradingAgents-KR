@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
+
+from tradingagents_web.report_contract import validate_structured_report
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,6 +105,9 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "리서치 보고서 생성",
         "종합 보고서 생성",
         "조사된 결과 중 평가 단계에서 거부된 항목",
+        "승인 순간 계획 단계에는 고정 ID",
+        "가격·정량 분석",
+        "시나리오·논지 검증",
         "semantic `APPROVED`",
         "리서치 판정 및 구조화 보고서 계약 v2",
         "구조화 보고서 계약 v1",
@@ -186,6 +192,13 @@ def test_report_contract_v2_documents_adjudication_gate_and_safe_rendering() -> 
         "`accepted`, `rejected`, `unverified`",
         "모델이 자신의 주장을 `accepted`로 선언할 수 없습니다",
         "`plan.updated`, `tool.failed`, `agent.capped`",
+        "승인 순간의 각 단계는 안정된 `plan-step-N` ID로 잠기며",
+        "`Equity Research`를 `기업 분석`",
+        "`Quant Research`를 `가격·정량 분석`",
+        "`Macro Strategy`를 `거시환경 분석`",
+        "`Risk Analysis`를 `위험 분석`",
+        "Bull/Bear 검토를 `시나리오·논지 검증`",
+        "`Report Synthesis`를 `보고서 구성`",
         "조사 실패/제한/건너뜀",
         "리서치 보고서 생성",
         "종합 보고서 생성",
@@ -200,6 +213,40 @@ def test_report_contract_v2_documents_adjudication_gate_and_safe_rendering() -> 
     )
     for phrase in required:
         assert phrase in contract
+
+    report_section = contract[contract.index("## 보고서 schema v2"):contract.index("### finding 공통 필드")]
+    match = re.search(r"```json\n(.*?)\n```", report_section, re.DOTALL)
+    assert match is not None
+    documented_report = json.loads(match.group(1))
+    documented_sources = [
+        {
+            "n": 1,
+            "id": "e1",
+            "tool": "price_history",
+            "label": "NVDA 시장 자료",
+            "subject": "NVDA-US",
+            "source": "self-test-market",
+            "asOf": "2026-01-02",
+        },
+        {
+            "n": 2,
+            "id": "e2",
+            "tool": "filings",
+            "label": "NVIDIA 공시",
+            "subject": "NVIDIA-FILING",
+            "source": "self-test-filing",
+            "asOf": "2026-01-02",
+        },
+    ]
+    validated = validate_structured_report(
+        documented_report,
+        sources=documented_sources,
+        analysis_type="report",
+        verified_model="openai.gpt-5",
+    )
+    assert validated["plan_execution"]["completed_steps"][0]["actor"] == "조사 에이전트"
+    assert validated["plan_execution"]["completed_steps"][0]["stage"] == "리서치 실행"
+    assert all(validated["sections"][name] for name in validated["sections"])
 
     format_a = [
         "`one_line_summary`", "`key_metrics`", "`investment_thesis`", "`upside_factors`", "`key_risks`",

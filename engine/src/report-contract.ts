@@ -235,12 +235,23 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
   let approved: PlanReference[] = [];
   let latest: PlanStepState[] = [];
   let active: PlanReference | undefined;
-  const calls = new Map<string, string>();
+  const calls = new Map<string, { detail: string; reference?: PlanReference }>();
+  const agents = new Map<string, { detail: string; reference?: PlanReference }>();
+  const anonymousAgents: Array<{ detail: string; reference?: PlanReference }> = [];
   const failed_steps: PlanOutcome[] = [];
   const capped_steps: PlanOutcome[] = [];
 
-  const referenceFor = (text: string, index: number): PlanReference =>
-    approved[index] ?? { id: `plan-step-${index + 1}`, text };
+  const referenceForText = (text: string): PlanReference | undefined =>
+    approved.find((reference) => reference.text === text);
+  const agentOrigin = (event: TraceEvent): { detail: string; reference?: PlanReference } | undefined => {
+    if (typeof event.event_run === "string") {
+      const origin = agents.get(event.event_run);
+      agents.delete(event.event_run);
+      return origin;
+    }
+    if (anonymousAgents.length === 1) return anonymousAgents.shift();
+    return undefined;
+  };
 
   for (const event of events) {
     const steps = tracePlanSteps(event);
@@ -249,42 +260,70 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
         approved = steps.map((step, index) => ({ id: `plan-step-${index + 1}`, text: step.text }));
       }
       latest = steps;
-      const activeIndex = steps.findIndex((step) => step.status === "active");
-      active = activeIndex >= 0 ? referenceFor(steps[activeIndex]?.text ?? "", activeIndex) : undefined;
+      const activeStep = steps.find((step) => step.status === "active");
+      active = activeStep ? referenceForText(activeStep.text) : undefined;
       continue;
     }
     if (event.type === "tool.called" && typeof event.call === "string") {
       const label = typeof event.label === "string" ? event.label : String(event.name ?? event.call);
-      calls.set(event.call, safeUnicodeText(label));
+      calls.set(event.call, { detail: safeUnicodeText(label), ...(active ? { reference: active } : {}) });
     } else if (event.type === "tool.failed" && typeof event.call === "string") {
-      const reference = active ?? approved[0];
-      if (reference) {
+      const origin = calls.get(event.call);
+      calls.delete(event.call);
+      if (origin?.reference && !failed_steps.some(
+        (item) => item.plan_step_id === origin.reference?.id,
+      )) {
         failed_steps.push(outcome(
-          reference,
-          calls.get(event.call) ?? "조사 도구 실행",
+          origin.reference,
+          origin.detail,
           "조사 도구가 결과를 반환하지 못했습니다.",
           "조사 도구",
           "리서치 실행",
         ));
       }
+    } else if (event.type === "tool.completed" && typeof event.call === "string") {
+      calls.delete(event.call);
+    } else if (event.type === "agent.started") {
+      const detail = typeof event.label === "string" ? event.label : "조사 에이전트 실행";
+      const origin = { detail: safeUnicodeText(detail), ...(active ? { reference: active } : {}) };
+      if (typeof event.event_run === "string") agents.set(event.event_run, origin);
+      else anonymousAgents.push(origin);
+    } else if (event.type === "agent.failed") {
+      const origin = agentOrigin(event);
+      if (origin?.reference && !failed_steps.some(
+        (item) => item.plan_step_id === origin.reference?.id,
+      )) {
+        failed_steps.push(outcome(
+          origin.reference,
+          origin.detail,
+          "조사 에이전트가 결과를 반환하지 못했습니다.",
+          "조사 에이전트",
+          "리서치 실행",
+        ));
+      }
     } else if (event.type === "agent.capped") {
-      const reference = active ?? approved[0];
-      if (reference) {
+      const origin = agentOrigin(event);
+      if (origin?.reference && !capped_steps.some(
+        (item) => item.plan_step_id === origin.reference?.id,
+      )) {
         capped_steps.push(outcome(
-          reference,
-          "조사 에이전트 실행",
+          origin.reference,
+          origin.detail,
           "실행 한도에 도달해 조사가 제한되었습니다.",
           "조사 에이전트",
           "리서치 실행",
         ));
       }
+    } else if (event.type === "agent.completed") {
+      agentOrigin(event);
     }
   }
 
   const completed_steps: PlanOutcome[] = [];
   const skipped_steps: PlanOutcome[] = [];
-  latest.forEach((step, index) => {
-    const reference = referenceFor(step.text, index);
+  latest.forEach((step) => {
+    const reference = referenceForText(step.text);
+    if (!reference) return;
     if (step.status === "done") {
       completed_steps.push(outcome(reference, step.text, null, "조사 에이전트", "리서치 실행"));
     } else if (step.status === "skipped") {
@@ -781,6 +820,13 @@ export function reportPlainText(report: StructuredReport): string {
   return lines.join("\n");
 }
 
+export const DETERMINISTIC_PLAN_STEPS = [
+  "시장 자료 수집",
+  "공시와 재무 검토",
+  "가치 평가",
+  "보고서 구성",
+] as const;
+
 export const DETERMINISTIC_SOURCES: readonly Source[] = [
   {
     n: 1,
@@ -830,7 +876,7 @@ export function deterministicSources(turn: "initial" | "followup"): readonly Sou
 export function deterministicExecutionEvents(): TraceEvent[] {
   const plan = (statuses: PlanStepState["status"][]): TraceEvent => ({
     type: "plan.updated",
-    steps: ["시장 자료 수집", "공시와 재무 검토", "가치 평가", "보고서 구성"].map(
+    steps: DETERMINISTIC_PLAN_STEPS.map(
       (text, index) => ({ text, status: statuses[index] ?? "pending" }),
     ),
   });
@@ -839,6 +885,13 @@ export function deterministicExecutionEvents(): TraceEvent[] {
     { type: "tool.called", call: "call-failed", name: "news", args: {}, label: "뉴스 검색", kind: "data" },
     { type: "tool.failed", call: "call-failed", error: { kind: "data_no_data", message: "자료 없음" } },
     plan(["done", "active", "pending", "pending"]),
+    {
+      type: "agent.started",
+      agent: "equity",
+      label: "Equity Research",
+      tier: "deep",
+      model: "deterministic-self-test",
+    },
     { type: "agent.capped", cap: "steps" },
     plan(["done", "done", "skipped", "done"]),
   ];

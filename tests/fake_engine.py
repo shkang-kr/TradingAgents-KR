@@ -12,6 +12,74 @@ from typing import Any
 from tradingagents_web.bridge import BridgeError
 
 
+def plan_execution_fixture(plan_texts: list[str], *, mixed: bool = False) -> dict[str, Any]:
+    approved = [
+        {"id": f"plan-step-{index}", "text": text}
+        for index, text in enumerate(plan_texts, 1)
+    ]
+
+    def outcome(
+        index: int,
+        *,
+        detail: str | None = None,
+        reason: str | None = None,
+        actor: str = "조사 에이전트",
+    ) -> dict[str, Any]:
+        step = approved[index]
+        return {
+            "plan_step_id": step["id"],
+            "plan_step": step["text"],
+            "detail": detail or step["text"],
+            "reason": reason,
+            "actor": actor,
+            "stage": "리서치 실행",
+        }
+
+    if not mixed:
+        return {
+            "approved_plan": approved,
+            "completed_steps": [outcome(index) for index in range(len(approved))],
+            "failed_steps": [],
+            "capped_steps": [],
+            "skipped_steps": [],
+        }
+    return {
+        "approved_plan": approved,
+        "completed_steps": [outcome(index) for index in (0, 1, 3)],
+        "failed_steps": [
+            outcome(
+                0,
+                detail="NVDA daily price history",
+                reason="조사 도구가 결과를 반환하지 못했습니다.",
+                actor="조사 도구",
+            )
+        ],
+        "capped_steps": [
+            outcome(
+                1,
+                detail="Equity Research",
+                reason="실행 한도에 도달해 조사가 제한되었습니다.",
+            )
+        ],
+        "skipped_steps": [
+            outcome(2, reason="계획 실행 중 이 단계를 건너뛰었습니다.")
+        ],
+    }
+
+
+def skipped_plan_execution_fixture(plan_texts: list[str]) -> dict[str, Any]:
+    execution = plan_execution_fixture(plan_texts)
+    execution["skipped_steps"] = [
+        {
+            **outcome,
+            "reason": "계획 실행 중 이 단계를 건너뛰었습니다.",
+        }
+        for outcome in execution["completed_steps"]
+    ]
+    execution["completed_steps"] = []
+    return execution
+
+
 def structured_report_fixture(
     analysis_type: str,
     model: str,
@@ -25,26 +93,8 @@ def structured_report_fixture(
         "verified_model": model,
     }
     plan_texts = plan_texts or ["질문 범위 분석", "미국 시장 자료와 기업 공시 종합"]
-    approved_plan = [
-        {"id": f"plan-step-{index}", "text": text}
-        for index, text in enumerate(plan_texts, 1)
-    ]
-    def outcome(step: dict[str, str]) -> dict[str, Any]:
-        return {
-            "plan_step_id": step["id"],
-            "plan_step": step["text"],
-            "detail": step["text"],
-            "reason": None,
-            "actor": "조사 에이전트",
-            "stage": "리서치 실행",
-        }
-    plan_execution = {
-        "approved_plan": approved_plan,
-        "completed_steps": [outcome(step) for step in approved_plan],
-        "failed_steps": [],
-        "capped_steps": [],
-        "skipped_steps": [],
-    }
+    plan_execution = plan_execution_fixture(plan_texts)
+    approved_plan = plan_execution["approved_plan"]
     def common(original: str | None, disposition: str = "accepted") -> dict[str, Any]:
         unavailable = disposition == "unverified"
         return {
@@ -141,6 +191,9 @@ class FixtureEngine:
         self.omit_tool_completion = False
         self.leave_plan_pending = False
         self.mixed_plan_outcomes = False
+        self.delay_terminal_events = False
+        self.change_plan_after_approval = False
+        self.mismatched_plan_execution = False
         self.duplicate_approval_completion = False
         self.fail_after_approval_completion = False
         self.live_failure_fixture: dict[str, Any] | None = None
@@ -240,6 +293,8 @@ class FixtureEngine:
             else:
                 report = copy.deepcopy(live_fixture["normalized_report"])
                 sources = copy.deepcopy(live_fixture["sources"])
+            if self.mismatched_plan_execution:
+                report["plan_execution"]["completed_steps"][0]["detail"] = "보고서가 만든 다른 실행 결과"
             if self.invalid_report_format:
                 report["format"] = []
             await on_event(
@@ -249,12 +304,27 @@ class FixtureEngine:
                     {
                         "type": "agent.started",
                         "agent": "main",
-                        "label": "Main Research Agent",
+                        "label": "Report Synthesis",
                         "tier": "deep",
                         "model": model["model"],
                     },
+                    run=f"{turn}.main",
                 )
             )
+            if self.change_plan_after_approval:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "plan.updated",
+                            "steps": [
+                                {"text": "새 범위 재검토", "status": "pending"},
+                                {"text": "보고서 구성", "status": "pending"},
+                            ],
+                        },
+                    )
+                )
             if live_fixture is not None:
                 await on_event(
                     self._event(
@@ -311,7 +381,8 @@ class FixtureEngine:
                         "evidence": "e1",
                     }
                 )
-                await on_event(self._event(current_session, turn, tool_event))
+                if not (self.mixed_plan_outcomes and self.delay_terminal_events):
+                    await on_event(self._event(current_session, turn, tool_event))
             if self.mixed_plan_outcomes:
                 await on_event(
                     self._event(
@@ -329,9 +400,41 @@ class FixtureEngine:
                         },
                     )
                 )
+                if self.delay_terminal_events:
+                    await on_event(
+                        self._event(
+                            current_session,
+                            turn,
+                            {
+                                "type": "tool.failed",
+                                "call": "call-1",
+                                "error": {"kind": "fixture", "message": "captured tool failure"},
+                            },
+                        )
+                    )
                 await on_event(
-                    self._event(current_session, turn, {"type": "agent.capped", "cap": "steps"})
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "agent.started",
+                            "agent": "equity",
+                            "label": "Equity Research",
+                            "tier": "deep",
+                            "model": model["model"],
+                        },
+                        run=f"{turn}.equity",
+                    )
                 )
+                if not self.delay_terminal_events:
+                    await on_event(
+                        self._event(
+                            current_session,
+                            turn,
+                            {"type": "agent.capped", "cap": "steps"},
+                            run=f"{turn}.equity",
+                        )
+                    )
                 await on_event(
                     self._event(
                         current_session,
@@ -349,6 +452,15 @@ class FixtureEngine:
                         },
                     )
                 )
+                if self.delay_terminal_events:
+                    await on_event(
+                        self._event(
+                            current_session,
+                            turn,
+                            {"type": "agent.capped", "cap": "steps"},
+                            run=f"{turn}.equity",
+                        )
+                    )
             elif live_fixture is None:
                 await on_event(
                     self._event(
@@ -370,14 +482,6 @@ class FixtureEngine:
                         },
                     )
                 )
-                if not self.omit_agent_completion:
-                    await on_event(
-                        self._event(
-                            current_session,
-                            turn,
-                            {"type": "agent.completed", "report": "fixture analysis complete"},
-                        )
-                    )
             else:
                 await on_event(
                     self._event(
@@ -387,7 +491,26 @@ class FixtureEngine:
                     )
                 )
                 await on_event(
-                    self._event(current_session, turn, {"type": "agent.capped", "cap": "steps"})
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "agent.started",
+                            "agent": "risk",
+                            "label": "Risk Analysis",
+                            "tier": "deep",
+                            "model": model["model"],
+                        },
+                        run=f"{turn}.risk",
+                    )
+                )
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {"type": "agent.capped", "cap": "steps"},
+                        run=f"{turn}.risk",
+                    )
                 )
                 await on_event(
                     self._event(
@@ -397,6 +520,24 @@ class FixtureEngine:
                             "type": "plan.updated",
                             "steps": copy.deepcopy(live_fixture["plan_transitions"][2]["steps"]),
                         },
+                    )
+                )
+            if self.leave_plan_pending:
+                report["plan_execution"] = skipped_plan_execution_fixture(
+                    [step["text"] for step in self.last_plan_steps]
+                )
+            elif self.mixed_plan_outcomes:
+                report["plan_execution"] = plan_execution_fixture(
+                    [step["text"] for step in self.last_plan_steps],
+                    mixed=True,
+                )
+            if not self.omit_agent_completion:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {"type": "agent.completed", "report": "fixture analysis complete"},
+                        run=f"{turn}.main",
                     )
                 )
             completion = {
@@ -438,13 +579,21 @@ class FixtureEngine:
                 await asyncio.to_thread(self.settle_gate.wait)
         return current_session
 
-    def _event(self, session: str, turn: str, event: dict[str, Any]) -> dict[str, Any]:
+    def _event(
+        self,
+        session: str,
+        turn: str,
+        event: dict[str, Any],
+        *,
+        run: str | None = None,
+    ) -> dict[str, Any]:
         envelope = {
             "v": 1,
             "seq": self.seq,
             "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "session": session,
             "turn": turn,
+            **({"run": run} if run else {}),
             "event": event,
         }
         self.seq += 1

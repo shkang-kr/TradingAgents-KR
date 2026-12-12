@@ -263,6 +263,62 @@ def test_mixed_adjudication_is_ready_before_report_and_uses_actual_events(monkey
         assert client.get(f"/api/research/{research_id}/pdf").status_code == 200
 
 
+def test_report_plan_outcomes_must_match_server_events(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.mismatched_plan_execution = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        wait_for_state(client, research_id, "error")
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.adjudication is None
+        assert research.report is None
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+
+
+def test_changed_execution_plan_returns_to_user_approval(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.change_plan_after_approval = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        wait_for_state(client, research_id, "awaiting_approval")
+        status = stream_payloads(client, research_id)[-1]
+        assert status["state"] == "awaiting_approval"
+        assert status["plan"] == ["새 범위 재검토", "보고서 구성"]
+        assert status["adjudication_ready"] is False
+        assert status["report_ready"] is False
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.approved_plan_steps == []
+        assert all(step["status"] == "pending" and "id" not in step for step in research.plan_steps)
+        events = stream_payloads(client, research_id)
+        assert any(event.get("type") == "web.notice" for event in events)
+        assert not any(event.get("type") == "web.error" for event in events)
+
+
+def test_delayed_terminal_events_keep_starting_plan_step(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.mixed_plan_outcomes = True
+    engine.delay_terminal_events = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        wait_for_state(client, research_id, "adjudication_ready")
+        final = stream_payloads(client, research_id)[-1]
+        assert final["state"] == "adjudication_ready"
+        execution = final["adjudication"]["plan_execution"]
+        assert execution["failed_steps"][0]["plan_step_id"] == "plan-step-1"
+        assert execution["failed_steps"][0]["detail"] == "NVDA daily price history"
+        assert execution["capped_steps"][0]["plan_step_id"] == "plan-step-2"
+        assert execution["capped_steps"][0]["detail"] == "Equity Research"
+
+
 def test_unsettled_plan_steps_are_explicitly_skipped(monkeypatch, tmp_path: Path) -> None:
     engine = FixtureEngine()
     engine.leave_plan_pending = True
@@ -495,7 +551,7 @@ def test_captured_failure_fixture_replays_through_api_and_pdf(monkeypatch, tmp_p
         final = events[-1]
         assert final["state"] == "ready_for_followup"
         assert [step["status"] for step in final["plan_steps"]] == ["done"] * 6
-        assert {item["status"] for item in final["activity"]} == {"failed", "capped"}
+        assert {item["status"] for item in final["activity"]} == {"done", "failed", "capped"}
 
         response = client.get(f"/api/research/{research_id}/pdf")
         assert response.status_code == 200

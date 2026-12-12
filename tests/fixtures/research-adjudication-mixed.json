@@ -41,6 +41,13 @@
         {"text": "보고서 구성", "status": "pending"}
       ]
     },
+    {
+      "type": "agent.started",
+      "agent": "equity",
+      "label": "Equity Research",
+      "tier": "deep",
+      "model": "fixture-model"
+    },
     {"type": "agent.capped", "cap": "steps"},
     {
       "type": "plan.updated",

@@ -110,6 +110,44 @@ describe("schema-v2 adjudication contract", () => {
     expect(execution.skipped_steps[0]?.plan_step).toBe("가치 평가");
   });
 
+  test("keeps delayed terminal outcomes on their originating plan step", () => {
+    const events = [
+      { type: "plan.updated", steps: [
+        { text: "첫 단계", status: "active" },
+        { text: "둘째 단계", status: "pending" },
+        { text: "셋째 단계", status: "pending" },
+      ] },
+      { type: "tool.called", call: "delayed-tool", name: "news", label: "지연 도구" },
+      { type: "plan.updated", steps: [
+        { text: "첫 단계", status: "done" },
+        { text: "둘째 단계", status: "active" },
+        { text: "셋째 단계", status: "pending" },
+      ] },
+      { type: "tool.failed", call: "delayed-tool" },
+      {
+        type: "agent.started", agent: "risk", label: "Risk Analysis",
+        tier: "deep", model: "fixture", event_run: "run-risk",
+      },
+      { type: "plan.updated", steps: [
+        { text: "첫 단계", status: "done" },
+        { text: "둘째 단계", status: "done" },
+        { text: "셋째 단계", status: "active" },
+      ] },
+      { type: "agent.capped", cap: "steps", event_run: "run-risk" },
+      { type: "tool.failed", call: "missing-start" },
+      { type: "agent.capped", cap: "steps", event_run: "missing-start" },
+    ];
+    const execution = derivePlanExecution(events);
+    expect(execution.failed_steps).toHaveLength(1);
+    expect(execution.failed_steps[0]).toMatchObject({
+      plan_step_id: "plan-step-1", plan_step: "첫 단계", detail: "지연 도구",
+    });
+    expect(execution.capped_steps).toHaveLength(1);
+    expect(execution.capped_steps[0]).toMatchObject({
+      plan_step_id: "plan-step-2", plan_step: "둘째 단계", detail: "Risk Analysis",
+    });
+  });
+
   test("does not allow the model to author a disposition or execution verdict", () => {
     const raw = structuredClone(fixture.raw_reports.A);
     raw.sections.investment_thesis[0].disposition = "accepted";

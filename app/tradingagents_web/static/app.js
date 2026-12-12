@@ -15,11 +15,16 @@ const EMPTY_SOURCES_TEXT = "출처 없음";
 const byId = (id) => document.getElementById(id);
 
 const AGENT_LABELS = {
-  main: "종합 분석 에이전트",
-  equity: "기업 분석 에이전트",
-  macro: "거시경제 전략 에이전트",
-  quant: "퀀트 분석 에이전트",
-  risk: "위험 분석 에이전트"
+  main: "보고서 구성",
+  equity: "기업 분석",
+  macro: "거시환경 분석",
+  quant: "가격·정량 분석",
+  risk: "위험 분석",
+  bull: "시나리오·논지 검증",
+  bear: "시나리오·논지 검증",
+  "bull-research": "시나리오·논지 검증",
+  "bear-research": "시나리오·논지 검증",
+  "thesis-review": "시나리오·논지 검증"
 };
 
 const TOOL_LABELS = {

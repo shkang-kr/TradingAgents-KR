@@ -22,8 +22,14 @@ describe("deterministic bridge self-test", () => {
 
   test("carries raw schema-v2 output intent and Korean guidance into the engine", () => {
     const planned = selfTestTurnEvents("NVDA", "plan", "report");
+    const revised = selfTestTurnEvents("위험 요인을 먼저 검토", "revise", "report");
     const approved = selfTestTurnEvents("계획 실행", "approve", "report", "openai.gpt-5");
-    expect(JSON.stringify(planned)).toContain("리서치 보고서 구성");
+    expect(JSON.stringify(planned)).toContain("보고서 구성");
+    const plannedSteps = planned.find((item) => item.event.type === "plan.updated");
+    const revisedSteps = revised.find((item) => item.event.type === "plan.updated");
+    expect(plannedSteps?.event).toHaveProperty("steps.0.text", "시장 자료 수집");
+    expect(plannedSteps?.event).toHaveProperty("steps.3.text", "보고서 구성");
+    expect(revisedSteps?.event).toEqual(plannedSteps?.event);
     const completed = approved.find((item) => item.event.type === "turn.completed");
     expect(completed?.event).toHaveProperty("report.format", "A");
     expect(completed?.event).toHaveProperty("report.metadata.verified_model", "openai.gpt-5");

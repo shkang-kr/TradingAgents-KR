@@ -40,15 +40,15 @@ def _schema_v2_report(fixture: dict[str, Any]) -> dict[str, Any]:
         "completed_steps": [outcome(step) for step in final_steps if step["status"] == "done"],
         "failed_steps": [
             {
-                **outcome(plan_steps[0], "일부 조사 도구가 결과를 반환하지 못했습니다."),
-                "detail": "조사 도구 실패",
+                **outcome(plan_steps[0], "조사 도구가 결과를 반환하지 못했습니다."),
+                "detail": "NVDA daily price history",
                 "actor": "조사 도구",
             }
         ] if fixture["terminal_counts"].get("tool.failed", 0) else [],
         "capped_steps": [
             {
                 **outcome(plan_steps[0], "실행 한도에 도달해 조사가 제한되었습니다."),
-                "detail": "조사 에이전트 실행",
+                "detail": "Risk Analysis",
             }
         ] if fixture["terminal_counts"].get("agent.capped", 0) else [],
         "skipped_steps": [

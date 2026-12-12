@@ -18,6 +18,8 @@ from tradingagents_web.app import create_app
 from tradingagents_web.bridge import BridgeError
 from tradingagents_web.private_file import write_private_json
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 class RejectingVerifier:
     def verify_tauric(self, candidate: str) -> None:
@@ -25,6 +27,20 @@ class RejectingVerifier:
 
     def verify_model(self, candidate: str, base_url: str, model: str) -> None:
         raise BridgeError("rejected")
+
+
+def test_agent_labels_use_approved_korean_product_terms() -> None:
+    script = (ROOT / "app" / "tradingagents_web" / "static" / "app.js").read_text()
+    for label in (
+        'main: "보고서 구성"',
+        'equity: "기업 분석"',
+        'quant: "가격·정량 분석"',
+        'macro: "거시환경 분석"',
+        'risk: "위험 분석"',
+        '"thesis-review": "시나리오·논지 검증"',
+    ):
+        assert label in script
+    assert "사업 분석" not in script
 
 
 @pytest.fixture(scope="module")
@@ -232,7 +248,7 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         assert "대상: 확인되지 않음: 내용이 제공되지 않음" in missing_subject
         assert page.locator("#pdf-button").is_enabled()
         progress = page.locator("#progress-list").text_content()
-        assert "종합 분석 에이전트" in progress
+        assert "보고서 구성" in progress
         assert "가격 이력 조회 · NVDA" in progress
         assert progress.count("완료") == 2
         assert "Main Research Agent" not in progress

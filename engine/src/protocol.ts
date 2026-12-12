@@ -5,6 +5,7 @@ import type { Event, EventEnvelope } from "../vendor/tradingagents/src/contracts
 import { EVENT_SCHEMA_VERSION } from "../vendor/tradingagents/src/contracts/events.js";
 import { message } from "../vendor/tradingagents/src/contracts/messages.js";
 import {
+  DETERMINISTIC_PLAN_STEPS,
   deterministicExecutionEvents,
   deterministicReportFixture,
   deterministicSources,
@@ -20,14 +21,25 @@ type WebEvent = Event | (Extract<Event, { type: "turn.completed" }> & { report?:
 type WebEventEnvelope = Omit<EventEnvelope, "event"> & { event: WebEvent };
 
 function envelopes(turn: string, events: WebEvent[]): WebEventEnvelope[] {
-  return events.map((event, seq) => ({
-    v: EVENT_SCHEMA_VERSION,
-    seq,
-    ts: TS,
-    session: SESSION,
-    turn,
-    event,
-  }));
+  const openAgentRuns: string[] = [];
+  return events.map((event, seq) => {
+    let run: string | undefined;
+    if (event.type === "agent.started") {
+      run = `${turn}.${event.agent}.${seq}`;
+      openAgentRuns.push(run);
+    } else if (["agent.completed", "agent.failed", "agent.capped"].includes(event.type)) {
+      run = openAgentRuns.pop();
+    }
+    return {
+      v: EVENT_SCHEMA_VERSION,
+      seq,
+      ts: TS,
+      session: SESSION,
+      turn,
+      ...(run ? { run } : {}),
+      event,
+    };
+  });
 }
 
 export function selfTestTurnEvents(
@@ -90,9 +102,8 @@ export function selfTestTurnEvents(
         evidence: filing.id,
         asOf: filing.asOf,
       },
-      execution[3] as WebEvent,
-      execution[4] as WebEvent,
-      execution[5] as WebEvent,
+      ...(execution.slice(3) as WebEvent[]),
+      { type: "agent.completed", report: "검증용 보고서 구성을 완료했습니다." },
       {
         type: "turn.completed",
         answer: reportPlainText(report),
@@ -108,24 +119,7 @@ export function selfTestTurnEvents(
     { type: "turn.started", question, mode: "plan" },
     {
       type: "plan.updated",
-      steps: revised
-        ? [
-            { text: "핵심 위험 요인 검토", status: "pending" },
-            { text: "시장과 기업 자료 수집", status: "pending" },
-            { text: "투자 논점 종합", status: "pending" },
-            {
-              text: outputIntent === "report" ? "리서치 보고서 구성" : "종합 분석 구성",
-              status: "pending",
-            },
-          ]
-        : [
-            { text: `질문 범위: ${question}`, status: "pending" },
-            { text: "미국 시장 자료와 기업 공시 종합", status: "pending" },
-            {
-              text: outputIntent === "report" ? "리서치 보고서 구성" : "종합 분석 구성",
-              status: "pending",
-            },
-          ],
+      steps: DETERMINISTIC_PLAN_STEPS.map((text) => ({ text, status: "pending" })),
     },
     {
       type: "turn.completed",
@@ -157,10 +151,7 @@ export function selfTestEvents(): WebEventEnvelope[] {
     envelope("t1", { type: "turn.started", question: "NVDA를 종합 분석해 줘", mode: "plan" }),
     envelope("t1", {
       type: "plan.updated",
-      steps: [
-        { text: "시장과 기업 자료 수집", status: "pending" },
-        { text: "투자 논점 종합", status: "pending" },
-      ],
+      steps: DETERMINISTIC_PLAN_STEPS.map((text) => ({ text, status: "pending" })),
     }),
     envelope("t1", {
       type: "turn.completed",
@@ -171,11 +162,7 @@ export function selfTestEvents(): WebEventEnvelope[] {
     envelope("t2", { type: "turn.started", question: "위험 요인을 먼저 검토해 줘", mode: "plan" }),
     envelope("t2", {
       type: "plan.updated",
-      steps: [
-        { text: "핵심 위험 요인 검토", status: "pending" },
-        { text: "시장과 기업 자료 수집", status: "pending" },
-        { text: "투자 논점 종합", status: "pending" },
-      ],
+      steps: DETERMINISTIC_PLAN_STEPS.map((text) => ({ text, status: "pending" })),
     }),
     envelope("t2", {
       type: "turn.completed",
