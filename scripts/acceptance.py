@@ -140,6 +140,16 @@ def wait_for_health(timeout: float = 120.0) -> None:
     raise RuntimeError("release launcher did not become healthy")
 
 
+def wait_for_research_state(page: Page, research_id: str, expected: str, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        response = page.context.request.get(f"{BASE_URL}/api/research/{research_id}")
+        if response.ok and response.json().get("state") == expected:
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"research did not reach {expected}")
+
+
 def port_is_open() -> bool:
     with socket.socket() as connection:
         connection.settimeout(0.2)
@@ -517,20 +527,28 @@ def drive_report(page: Page, case: dict[str, Any], pdf_path: Path) -> None:
     page.locator("#model-select").select_option(VERIFIED_MODEL)
     page.locator(f"input[name='analysis-type'][value='{case['analysis_type']}']").check()
     page.locator("#question").fill(case["question"])
-    page.locator("#research-form button[type=submit]").click()
-    page.get_by_text(f"질문 범위: {case['question']}", exact=True).wait_for()
+    with page.expect_response(
+        lambda response: response.url == f"{BASE_URL}/api/research" and response.request.method == "POST"
+    ) as response_info:
+        page.locator("#research-form button[type=submit]").click()
+    research_id = response_info.value.json()["research_id"]
+    wait_for_research_state(page, research_id, "awaiting_approval")
+    page.locator("#plan-list li").first.wait_for()
 
     page.locator("#revision").fill(case["revision"])
-    page.locator("#revision-form button[type=submit]").click()
-    page.get_by_text("핵심 위험 요인 검토", exact=True).wait_for()
+    with page.expect_response("**/api/research/*/revise"):
+        page.locator("#revision-form button[type=submit]").click()
+    wait_for_research_state(page, research_id, "awaiting_approval")
     page.locator("#approve-plan").click()
     assert_adjudication_dashboard(page, case, "initial")
     page.get_by_role("button", name=case["generate_label"], exact=True).click()
     assert_browser_report(page, case, "initial")
 
     page.locator("#followup").fill(case["followup"])
-    page.locator("#followup-form button").click()
-    page.get_by_text(f"질문 범위: {case['followup']}", exact=True).wait_for()
+    with page.expect_response("**/api/research/*/follow-up"):
+        page.locator("#followup-form button").click()
+    wait_for_research_state(page, research_id, "awaiting_approval")
+    page.locator("#plan-list li").first.wait_for()
     if page.locator("#progress-list li").count() != 0:
         raise AssertionError("follow-up retained prior turn progress")
     if page.locator("#report-sections").text_content() or page.locator("#source-list li").count() != 0:
