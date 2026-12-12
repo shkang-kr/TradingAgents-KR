@@ -35,6 +35,7 @@ TOP_LEVEL_FILES = (
     "CONTRIBUTING.md",
     "SECURITY.md",
     "docs/report-contract-v1.md",
+    "docs/report-contract-v2.md",
     "requirements.lock",
     "start",
     "start.sh",

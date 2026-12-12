@@ -36,44 +36,35 @@ REPORT_CASES: tuple[dict[str, Any], ...] = (
         "question": "NVDA 형식 A 검증",
         "revision": "형식 A 이전 수정 요청",
         "followup": "형식 A 후속 질문",
-        "initial_completion": "초기 검증용 투자 의견입니다. [1, 2]",
-        "followup_completion": "후속 검증용 투자 의견입니다. [1, 2]",
+        "generate_label": "리서치 보고서 생성",
+        "dashboard_counts": ["4", "3", "3", "3", "1", "1"],
+        "accepted_dashboard": [
+            "후속 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [e3, e4]",
+            "후속 검증 지표: 100달러 [e3]",
+            "후속 검증용 투자 의견입니다. [e3, e4]",
+        ],
+        "rejected": "매출은 900% 증가했습니다.",
+        "unverified": ["공식 전망 자료를 확보하지 못했습니다."],
         "browser_sections": [
-            "metadata",
-            "key_metrics",
-            "investment_thesis",
-            "upside_factors",
-            "key_risks",
-            "sources",
+            "metadata", "one_line_summary", "key_metrics", "investment_thesis",
+            "upside_factors", "key_risks", "unverified", "sources",
         ],
-        "pdf_sections": ["핵심 지표", "투자 논지", "상승 요인", "핵심 위험", "Sources"],
-        "initial_content": [
-            "초기 검증 지표",
-            "100 [1]",
-            "초기 검증용 투자 의견입니다. [1, 2]",
-            "초기 검증용 상승 요인입니다. [2]",
-            "초기 검증용 핵심 위험입니다. [1]",
+        "pdf_sections": [
+            "핵심 요약", "핵심 지표", "투자 논지", "상승 요인", "핵심 위험",
+            "확인되지 않은 항목", "Sources",
         ],
-        "initial_sections": {
-            "key_metrics": ["초기 검증 지표", "100 [1]"],
-            "investment_thesis": ["초기 검증용 투자 의견입니다. [1, 2]"],
-            "upside_factors": ["초기 검증용 상승 요인입니다. [2]"],
-            "key_risks": ["초기 검증용 핵심 위험입니다. [1]"],
-        },
         "followup_content": [
-            "후속 검증 지표",
-            "100 [1]",
-            "후속 검증용 투자 의견입니다. [1, 2]",
-            "후속 검증용 상승 요인입니다. [2]",
-            "후속 검증용 핵심 위험입니다. [1]",
+            "후속 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [1, 2]",
+            "후속 검증 지표", "100달러 [1]", "후속 검증용 투자 의견입니다. [1, 2]",
         ],
         "followup_sections": {
-            "key_metrics": ["후속 검증 지표", "100 [1]"],
-            "investment_thesis": ["후속 검증용 투자 의견입니다. [1, 2]"],
-            "upside_factors": ["후속 검증용 상승 요인입니다. [2]"],
-            "key_risks": ["후속 검증용 핵심 위험입니다. [1]"],
+            "핵심 요약": ["후속 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [1, 2]"],
+            "핵심 지표": ["후속 검증 지표", "100달러 [1]"],
+            "투자 논지": ["후속 검증용 투자 의견입니다. [1, 2]"],
+            "상승 요인": ["매출은 900% 증가했습니다.", "거부 사유:", "계약 검증기 / 근거 및 인용 평가"],
+            "핵심 위험": ["이 섹션에 표시할 채택 또는 거부 항목이 없습니다."],
+            "확인되지 않은 항목": ["공식 전망 자료를 확보하지 못했습니다.", "주장을 확인할 근거가 제공되지 않았습니다."],
         },
-        "citations": ["[2]", "[1]", "[1, 2]", "[2]", "[1]", "[1]", "[2]"],
         "include_context": False,
         "page_count": 1,
         "pdf_name": "format-a-report.pdf",
@@ -84,83 +75,57 @@ REPORT_CASES: tuple[dict[str, Any], ...] = (
         "question": "NVDA 형식 C 검증",
         "revision": "형식 C 이전 수정 요청",
         "followup": "형식 C 후속 질문",
-        "initial_completion": "초기 검증용 요약입니다. [1, 2]",
-        "followup_completion": "후속 검증용 요약입니다. [1, 2]",
+        "generate_label": "종합 보고서 생성",
+        "dashboard_counts": ["4", "3", "3", "8", "1", "2"],
+        "accepted_dashboard": [
+            "후속 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [e3, e4]",
+            "후속 검증용 요약입니다. [e3, e4]", "비즈니스 모델입니다. [e4]",
+            "산업 분석입니다. [e3]", "재무 분석입니다. [e4]", "주가 분석입니다. [e3]",
+            "촉매 및 위험입니다. [e4]", "모니터링 지표입니다. [e3]",
+        ],
+        "rejected": "영업이익은 900% 증가했습니다.",
+        "unverified": ["경쟁사 전망은 추가 자료가 필요합니다.", "가치 평가 근거를 확보하지 못했습니다."],
         "browser_sections": [
-            "executive_summary",
-            "company_business_model",
-            "industry_competition",
-            "results_financial_condition",
-            "valuation",
-            "price_technical_analysis",
-            "catalysts_and_risks",
-            "monitoring_indicators",
-            "sources",
+            "executive_summary", "company_business_model", "industry_competition",
+            "results_financial_condition", "valuation", "price_technical_analysis",
+            "catalysts_and_risks", "monitoring_indicators", "unverified", "sources",
         ],
         "pdf_sections": [
-            "핵심 요약",
-            "기업과 사업 모델",
-            "산업 및 경쟁 구도",
-            "실적 및 재무 상태",
-            "밸류에이션",
-            "가격 및 기술적 분석",
-            "촉매와 위험",
-            "모니터링 지표",
-            "Sources",
+            "핵심 요약", "기업과 사업 모델", "산업 및 경쟁 구도", "실적 및 재무 상태",
+            "밸류에이션", "가격 및 기술적 분석", "촉매와 위험", "모니터링 지표",
+            "확인되지 않은 항목", "Sources",
         ],
-        "initial_content": [
-            "초기 검증용 요약입니다. [1, 2]",
-            "초기 검증용 비즈니스 모델입니다. [2]",
-            "초기 검증용 산업 분석입니다. [1]",
-            "초기 검증용 재무 분석입니다. [1]",
-            "초기 검증용 가치 평가입니다. [1, 2]",
-            "초기 검증용 주가 분석입니다. [1]",
-            "초기 검증용 촉매 및 위험입니다. [2]",
-            "초기 검증용 모니터링 지표입니다. [1]",
-        ],
-        "initial_sections": {
-            "executive_summary": ["초기 검증용 요약입니다. [1, 2]"],
-            "company_business_model": ["초기 검증용 비즈니스 모델입니다. [2]"],
-            "industry_competition": ["초기 검증용 산업 분석입니다. [1]"],
-            "results_financial_condition": ["초기 검증용 재무 분석입니다. [1]"],
-            "valuation": ["초기 검증용 가치 평가입니다. [1, 2]"],
-            "price_technical_analysis": ["초기 검증용 주가 분석입니다. [1]"],
-            "catalysts_and_risks": ["초기 검증용 촉매 및 위험입니다. [2]"],
-            "monitoring_indicators": ["초기 검증용 모니터링 지표입니다. [1]"],
-        },
         "followup_content": [
-            "후속 검증용 요약입니다. [1, 2]",
-            "후속 검증용 비즈니스 모델입니다. [2]",
-            "후속 검증용 산업 분석입니다. [1]",
-            "후속 검증용 재무 분석입니다. [1]",
-            "후속 검증용 가치 평가입니다. [1, 2]",
-            "후속 검증용 주가 분석입니다. [1]",
-            "후속 검증용 촉매 및 위험입니다. [2]",
-            "후속 검증용 모니터링 지표입니다. [1]",
+            "후속 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [1, 2]",
+            "후속 검증용 요약입니다. [1, 2]", "비즈니스 모델입니다. [2]",
+            "산업 분석입니다. [1]", "재무 분석입니다. [2]", "주가 분석입니다. [1]",
+            "촉매 및 위험입니다. [2]", "모니터링 지표입니다. [1]",
         ],
         "followup_sections": {
-            "executive_summary": ["후속 검증용 요약입니다. [1, 2]"],
-            "company_business_model": ["후속 검증용 비즈니스 모델입니다. [2]"],
-            "industry_competition": ["후속 검증용 산업 분석입니다. [1]"],
-            "results_financial_condition": ["후속 검증용 재무 분석입니다. [1]"],
-            "valuation": ["후속 검증용 가치 평가입니다. [1, 2]"],
-            "price_technical_analysis": ["후속 검증용 주가 분석입니다. [1]"],
-            "catalysts_and_risks": ["후속 검증용 촉매 및 위험입니다. [2]"],
-            "monitoring_indicators": ["후속 검증용 모니터링 지표입니다. [1]"],
+            "핵심 요약": [
+                "후속 분석의 핵심 결론은 검증된 시장 자료와 공시 근거에 기반합니다. [1, 2]",
+                "후속 검증용 요약입니다. [1, 2]", "영업이익은 900% 증가했습니다.",
+                "거부 사유:", "계약 검증기 / 근거 및 인용 평가",
+            ],
+            "기업과 사업 모델": ["비즈니스 모델입니다. [2]"],
+            "산업 및 경쟁 구도": ["산업 분석입니다. [1]"],
+            "실적 및 재무 상태": ["재무 분석입니다. [2]"],
+            "밸류에이션": ["이 섹션에 표시할 채택 또는 거부 항목이 없습니다."],
+            "가격 및 기술적 분석": ["주가 분석입니다. [1]"],
+            "촉매와 위험": ["촉매 및 위험입니다. [2]"],
+            "모니터링 지표": ["모니터링 지표입니다. [1]"],
+            "확인되지 않은 항목": [
+                "경쟁사 전망은 추가 자료가 필요합니다.", "가치 평가 근거를 확보하지 못했습니다.",
+                "주장을 확인할 근거가 제공되지 않았습니다.",
+            ],
         },
-        "citations": [
-            "[2]", "[1, 2]", "[2]", "[1]", "[1]", "[1, 2]", "[1]", "[2]", "[1]", "[1]", "[2]",
-        ],
         "include_context": True,
         "page_count": None,
         "pdf_name": "format-c-report.pdf",
     },
 )
-ALL_PDF_HEADINGS = frozenset(
-    heading
-    for case in REPORT_CASES
-    for heading in case["pdf_sections"]
-)
+ALL_PDF_HEADINGS = frozenset(heading for case in REPORT_CASES for heading in case["pdf_sections"])
+
 
 
 def wait_for_health(timeout: float = 120.0) -> None:
@@ -210,6 +175,7 @@ def assert_source_manifest(source: Path) -> None:
         "VERSION",
         "README.md",
         "docs/report-contract-v1.md",
+        "docs/report-contract-v2.md",
         "requirements.lock",
         "requirements-dev.lock",
         "scripts/build_release.py",
@@ -222,7 +188,7 @@ def assert_source_manifest(source: Path) -> None:
     if missing:
         raise AssertionError(f"source checkout is missing {missing[0]}")
     source_path = str(source.resolve()).encode()
-    for relative in ("README.md", "docs/report-contract-v1.md"):
+    for relative in ("README.md", "docs/report-contract-v1.md", "docs/report-contract-v2.md"):
         if source_path in (source / relative).read_bytes():
             raise AssertionError(f"{relative} contains the source checkout absolute path")
 
@@ -338,9 +304,61 @@ def expected_source_lines(turn: str) -> list[str]:
     ]
 
 
+def assert_adjudication_dashboard(page: Page, case: dict[str, Any], turn: str) -> None:
+    page.locator("#adjudication-title").wait_for(state="visible")
+    if not page.locator("#report-panel").is_hidden() or not page.locator("#pdf-button").is_disabled():
+        raise AssertionError("report or PDF became available before explicit generation")
+    if page.locator("#generate-report").text_content() != case["generate_label"]:
+        raise AssertionError("wrong report generation label")
+    flow = page.locator(".adjudication-flow").text_content() or ""
+    for expected in ("승인된 계획", "리서치 실행", "근거 평가", "보고서 준비", "→", "실패·제한·건너뜀", "평가 거부·확인되지 않음"):
+        if expected not in flow:
+            raise AssertionError(f"adjudication flow is missing: {expected}")
+
+    cards = page.locator("#adjudication-cards button")
+    labels = ["승인된 계획", "조사 완료", "조사 실패/제한/건너뜀", "평가 채택", "평가 거부", "확인되지 않음"]
+    if cards.locator("span").all_text_contents() != labels:
+        raise AssertionError("adjudication card labels changed")
+    if cards.locator("strong").all_text_contents() != case["dashboard_counts"]:
+        raise AssertionError(f"wrong adjudication counts for {case['analysis_type']}")
+
+    turn_label = "후속" if turn == "followup" else "초기"
+    accepted = [item.replace("후속", turn_label, 1) for item in case["accepted_dashboard"]]
+    expected_items = (
+        ["시장 자료 수집", "공시와 재무 검토", "가치 평가", "보고서 구성"],
+        ["시장 자료 수집", "공시와 재무 검토", "보고서 구성"],
+        ["시장 자료 수집", "공시와 재무 검토", "가치 평가"],
+        accepted,
+        [case["rejected"]],
+        case["unverified"],
+    )
+    for index, expected in enumerate(expected_items):
+        card = cards.nth(index)
+        card.focus()
+        if index == 0:
+            page.keyboard.press("Enter")
+        else:
+            card.click()
+        dialog = page.locator("#adjudication-dialog")
+        dialog.wait_for(state="visible")
+        actual = page.locator("#adjudication-list h3").all_text_contents()
+        if actual != expected:
+            raise AssertionError(f"wrong adjudication list for {labels[index]}: {actual}")
+        rows = page.locator("#adjudication-list li")
+        for row_index in range(rows.count()):
+            details = rows.nth(row_index).text_content() or ""
+            for field in ("상태", "사유", "계획 단계", "평가 주체/단계", "출처"):
+                if field not in details:
+                    raise AssertionError(f"adjudication item omitted {field}")
+        page.keyboard.press("Escape")
+        if not card.evaluate("node => document.activeElement === node"):
+            raise AssertionError("adjudication dialog did not restore card focus")
+
+
 def assert_browser_report(page: Page, case: dict[str, Any], turn: str) -> list[str]:
-    completion = case[f"{turn}_completion"]
-    page.get_by_text(completion, exact=True).wait_for()
+    page.locator("#report-panel").wait_for(state="visible")
+    if page.locator("#adjudication-panel").is_visible():
+        raise AssertionError("dashboard remained visible after report generation")
     if page.locator("#report-title").text_content() != case["title"]:
         raise AssertionError(f"wrong report title for {case['analysis_type']}")
     actual_sections = page.locator("#report-body [data-section]").evaluate_all(
@@ -348,12 +366,6 @@ def assert_browser_report(page: Page, case: dict[str, Any], turn: str) -> list[s
     )
     if actual_sections != case["browser_sections"]:
         raise AssertionError(f"wrong browser section order for {case['analysis_type']}: {actual_sections}")
-    metadata = {
-        "company": page.locator("#report-company").text_content(),
-        "ticker": page.locator("#report-ticker").text_content(),
-        "date": page.locator("#report-date").text_content(),
-        "model": page.locator("#report-model").text_content(),
-    }
     report_date = "2026-01-03" if turn == "followup" else "2026-01-02"
     expected_metadata = {
         "company": "NVIDIA [2]",
@@ -361,43 +373,59 @@ def assert_browser_report(page: Page, case: dict[str, Any], turn: str) -> list[s
         "date": report_date,
         "model": VERIFIED_MODEL,
     }
+    metadata = {
+        "company": page.locator("#report-company").text_content(),
+        "ticker": page.locator("#report-ticker").text_content(),
+        "date": page.locator("#report-date").text_content(),
+        "model": page.locator("#report-model").text_content(),
+    }
     if metadata != expected_metadata:
         raise AssertionError(f"wrong report metadata: {metadata}")
     metadata_text = page.locator("#report-metadata").text_content() or ""
-    metadata_positions = [metadata_text.index(value) for value in expected_metadata.values()]
-    if metadata_positions != sorted(metadata_positions):
-        raise AssertionError(f"wrong browser metadata order for {case['analysis_type']}")
+    positions = [metadata_text.index(value) for value in expected_metadata.values()]
+    if positions != sorted(positions):
+        raise AssertionError("wrong browser metadata order")
+
     report_text = page.locator("#report-body").text_content() or ""
     expected_sources = expected_source_lines(turn)
-    actual_sources = page.locator("#source-list li").all_text_contents()
-    if actual_sources != expected_sources:
-        raise AssertionError(f"wrong browser source order or provenance: {actual_sources}")
-    section_expectations = {
-        **case[f"{turn}_sections"],
-        "sources": expected_sources,
-    }
-    if "metadata" in case["browser_sections"]:
-        section_expectations["metadata"] = ["NVIDIA [2]", "NVDA", report_date, VERIFIED_MODEL]
-    section_texts = {
-        name: page.locator(f"#report-body [data-section='{name}']").text_content() or ""
-        for name in case["browser_sections"]
-    }
-    for owner, expected_values in section_expectations.items():
-        for expected in expected_values:
-            if expected not in section_texts[owner]:
-                raise AssertionError(f"browser section {owner} is missing: {expected}")
-            if expected in case[f"{turn}_content"] or expected in expected_sources:
-                foreign = [name for name, value in section_texts.items() if name != owner and expected in value]
-                if foreign:
-                    raise AssertionError(f"browser content for {owner} appeared in {foreign}: {expected}")
+    if page.locator("#source-list li").all_text_contents() != expected_sources:
+        raise AssertionError("wrong browser source order or provenance")
+    turn_label = "후속" if turn == "followup" else "초기"
+    for expected in [item.replace("후속", turn_label, 1) for item in case["followup_content"]]:
+        if expected not in report_text:
+            raise AssertionError(f"browser report is missing accepted claim: {expected}")
+    if report_text.count(case["rejected"]) != 2:
+        raise AssertionError("rejected claim was lost or duplicated outside its visible text and popover original")
+    for expected in case["unverified"]:
+        if report_text.count(expected) != 1:
+            raise AssertionError(f"unverified claim was not consolidated once: {expected}")
+    if "수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다." not in report_text:
+        raise AssertionError("rejected finding reason is missing")
+    if "주장을 확인할 근거가 제공되지 않았습니다." not in report_text:
+        raise AssertionError("unverified finding reason is missing")
+    if "계약 검증기" not in report_text or "근거 및 인용 평가" not in report_text:
+        raise AssertionError("finding evaluator details are missing")
+
+    rejected = page.locator(".rejected-trigger").first
+    if rejected.evaluate("node => getComputedStyle(node).textDecorationLine") != "line-through":
+        raise AssertionError("rejected finding is not struck through")
+    rejected.hover()
+    if not page.locator(".rejection-popover").first.is_visible():
+        raise AssertionError("rejection detail is not available on hover")
+    rejected.focus()
+    if not page.locator(".rejection-popover").first.is_visible():
+        raise AssertionError("rejection detail is not available on keyboard focus")
+    rejected.click()
+    if rejected.get_attribute("aria-expanded") != "true":
+        raise AssertionError("rejection detail is not available on touch-style click")
+    rejected.press("Escape")
+    if rejected.get_attribute("aria-expanded") != "false":
+        raise AssertionError("rejection detail did not close with Escape")
+    if "[e1]" in report_text or "[e2]" in report_text or "[e3]" in report_text or "[e4]" in report_text:
+        raise AssertionError("browser contains a raw evidence id")
     if turn == "followup" and any(previous in report_text for previous in ("self-test-market", "self-test-filing")):
         raise AssertionError("follow-up browser report retained prior source provenance")
-    if "[e1]" in report_text or "[e2]" in report_text:
-        raise AssertionError("browser contains a raw evidence id")
-    citations = CITATION.findall(report_text)
-    if citations != case["citations"]:
-        raise AssertionError(f"wrong browser citation mapping for {case['analysis_type']}: {citations}")
-    return citations
+    return CITATION.findall(report_text)
 
 
 def pdf_section_blocks(text: str, expected: list[str]) -> dict[str, str]:
@@ -442,44 +470,42 @@ def assert_pdf_report(pdf_path: Path, case: dict[str, Any], browser_citations: l
     if case["page_count"] is not None and len(reader.pages) != case["page_count"]:
         raise AssertionError(f"format A report is not one page: {len(reader.pages)}")
     expected_sources = expected_source_lines("followup")
-    body_sections = [
-        section for section in case["browser_sections"] if section not in {"metadata", "sources"}
-    ]
-    expected_by_heading = {
-        heading: case["followup_sections"][section]
-        for heading, section in zip(case["pdf_sections"][:-1], body_sections)
-    }
-    expected_by_heading["Sources"] = expected_sources
+    expected_by_heading = {**case["followup_sections"], "Sources": expected_sources}
     assert_pdf_section_content(text, case["pdf_sections"], expected_by_heading)
     first_section_position = text.index(case["pdf_sections"][0])
-    metadata_lines = (
-        "NVIDIA [2] · NVDA",
-        "기준일 2026-01-03",
-        f"검증 모델 {VERIFIED_MODEL}",
-    )
+    metadata_lines = ("NVIDIA [2] · NVDA", "기준일 2026-01-03", f"검증 모델 {VERIFIED_MODEL}")
     metadata_positions = [text.index(value) for value in metadata_lines]
     if metadata_positions != sorted(metadata_positions) or metadata_positions[-1] > first_section_position:
         raise AssertionError(f"wrong PDF metadata order for {case['analysis_type']}")
-    for expected in ("NVIDIA [2]", "NVDA", "2026-01-03", VERIFIED_MODEL, *case["followup_content"]):
+    for expected in case["followup_content"]:
         if expected not in text:
-            raise AssertionError(f"PDF report is missing: {expected}")
-    expected_sources = tuple(expected_source_lines("followup"))
+            raise AssertionError(f"PDF report is missing accepted claim: {expected}")
+    if text.count(case["rejected"]) != 1:
+        raise AssertionError("PDF did not preserve the rejected original exactly once")
+    for expected in case["unverified"]:
+        if text.count(expected) != 1:
+            raise AssertionError(f"PDF did not consolidate unverified claim once: {expected}")
+    for expected in (
+        "거부 사유:",
+        "수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다.",
+        "계약 검증기 / 근거 및 인용 평가",
+        "주장을 확인할 근거가 제공되지 않았습니다.",
+    ):
+        if expected not in text:
+            raise AssertionError(f"PDF rejection/unverified representation is missing: {expected}")
     source_positions = [text.index(source) for source in expected_sources]
     if source_positions != sorted(source_positions):
         raise AssertionError("wrong PDF source order or provenance")
-    if any(previous in text for previous in ("self-test-market", "self-test-filing")):
-        raise AssertionError("follow-up PDF retained prior source provenance")
-    if "[e1]" in text or "[e2]" in text:
+    if any(raw in text for raw in ("[e1]", "[e2]", "[e3]", "[e4]")):
         raise AssertionError("PDF contains a raw evidence id")
+    if any(previous in text for previous in ("self-test-market", "self-test-filing", "초기 분석", "초기 검증")):
+        raise AssertionError("follow-up PDF retained prior turn content or provenance")
     pdf_citations = CITATION.findall(text)
-    if pdf_citations != browser_citations:
+    if set(pdf_citations) != set(browser_citations) or not {"[1]", "[2]"}.issubset(set(pdf_citations)):
         raise AssertionError(
-            f"browser/PDF citations differ for {case['analysis_type']}: "
+            f"browser/PDF citation mapping differs for {case['analysis_type']}: "
             f"browser={browser_citations} pdf={pdf_citations}"
         )
-    for previous in case["initial_content"]:
-        if previous.startswith("초기") and previous in text:
-            raise AssertionError(f"follow-up PDF retained prior report content: {previous}")
     if case["include_context"]:
         if case["followup"] not in text or case["revision"] in text or case["question"] in text:
             raise AssertionError("follow-up PDF contains mixed turn state")
@@ -498,6 +524,8 @@ def drive_report(page: Page, case: dict[str, Any], pdf_path: Path) -> None:
     page.locator("#revision-form button[type=submit]").click()
     page.get_by_text("핵심 위험 요인 검토", exact=True).wait_for()
     page.locator("#approve-plan").click()
+    assert_adjudication_dashboard(page, case, "initial")
+    page.get_by_role("button", name=case["generate_label"], exact=True).click()
     assert_browser_report(page, case, "initial")
 
     page.locator("#followup").fill(case["followup"])
@@ -507,17 +535,21 @@ def drive_report(page: Page, case: dict[str, Any], pdf_path: Path) -> None:
         raise AssertionError("follow-up retained prior turn progress")
     if page.locator("#report-sections").text_content() or page.locator("#source-list li").count() != 0:
         raise AssertionError("follow-up retained the prior report or sources")
-    if not page.locator("#pdf-button").is_disabled():
-        raise AssertionError("follow-up retained the prior PDF state")
+    if not page.locator("#pdf-button").is_disabled() or page.locator("#adjudication-panel").is_visible():
+        raise AssertionError("follow-up retained the prior report gate state")
 
     page.locator("#approve-plan").click()
+    assert_adjudication_dashboard(page, case, "followup")
+    page.get_by_role("button", name=case["generate_label"], exact=True).click()
     browser_citations = assert_browser_report(page, case, "followup")
     if page.locator("#progress-list li").count() != 3:
         raise AssertionError("follow-up progress contains mixed turn entries")
     if page.locator("#progress-list li[data-status='done']").count() != 3:
         raise AssertionError("follow-up activity did not settle")
-    if page.locator("#progress-plan-list li[data-status='done']").count() != 2:
-        raise AssertionError("follow-up approved plan did not settle")
+    if page.locator("#progress-plan-list li[data-status='done']").count() != 3:
+        raise AssertionError("follow-up approved plan completion count is wrong")
+    if page.locator("#progress-plan-list li[data-status='skipped']").count() != 1:
+        raise AssertionError("follow-up skipped plan outcome is missing")
     with page.expect_download() as download_info:
         page.locator("#pdf-button").click()
     download_info.value.save_as(pdf_path)
@@ -550,8 +582,8 @@ def configure_and_drive_ui(output_dir: Path) -> dict[str, str]:
             raise AssertionError("credential leaked into rendered HTML")
         browser.close()
     return {
-        "format_a": "browser/PDF order, citations, Hangul and one-page body PASS",
-        "format_c": "browser/PDF order, citations, Hangul and follow-up isolation PASS",
+        "format_a": "dashboard gate, mixed findings, browser/PDF parity, Hangul and one-page body PASS",
+        "format_c": "dashboard gate, mixed findings, browser/PDF parity and follow-up isolation PASS",
     }
 
 

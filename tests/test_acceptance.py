@@ -62,6 +62,7 @@ def test_release_archive_is_reproducible_and_has_exact_manifest(tmp_path: Path) 
         )
         assert not any(token in name for token in forbidden for name in names)
         assert f"{first.stem}/docs/report-contract-v1.md" in names
+        assert f"{first.stem}/docs/report-contract-v2.md" in names
         for info in archive.infolist():
             relative = Path(*Path(info.filename).parts[1:])
             expected = 0o755 if relative in build_release.EXECUTABLES else 0o644
@@ -137,7 +138,7 @@ def test_pdf_heading_sequence_requires_exact_order_and_section_ownership() -> No
         f"{heading}\n{body}"
         for heading, body in zip(
             c_headings,
-            ["요약 본문", "산업 본문", "사업 본문", "재무 본문", "가치 본문", "가격 본문", "위험 본문", "지표 본문", "출처 본문"],
+            ["요약 본문", "산업 본문", "사업 본문", "재무 본문", "가치 본문", "가격 본문", "위험 본문", "지표 본문", "미확인 본문", "출처 본문"],
         )
     )
     with pytest.raises(AssertionError, match="is missing"):
@@ -146,6 +147,37 @@ def test_pdf_heading_sequence_requires_exact_order_and_section_ownership() -> No
             c_headings,
             {"기업과 사업 모델": ["사업 본문"], "산업 및 경쟁 구도": ["산업 본문"]},
         )
+
+
+def test_clean_acceptance_cases_cover_adjudication_gate_and_mixed_findings() -> None:
+    cases = {case["analysis_type"]: case for case in acceptance.REPORT_CASES}
+    assert tuple(cases) == ("report", "comprehensive")
+    assert cases["report"]["generate_label"] == "리서치 보고서 생성"
+    assert cases["comprehensive"]["generate_label"] == "종합 보고서 생성"
+    assert cases["report"]["dashboard_counts"] == ["4", "3", "3", "3", "1", "1"]
+    assert cases["comprehensive"]["dashboard_counts"] == ["4", "3", "3", "8", "1", "2"]
+    for case in cases.values():
+        assert case["accepted_dashboard"]
+        assert case["rejected"]
+        assert case["unverified"]
+        assert case["browser_sections"][-2:] == ["unverified", "sources"]
+        assert case["pdf_sections"][-2:] == ["확인되지 않은 항목", "Sources"]
+
+    source = (ROOT / "scripts" / "acceptance.py").read_text(encoding="utf-8")
+    required_checks = (
+        "report or PDF became available before explicit generation",
+        "adjudication dialog did not restore card focus",
+        "rejection detail is not available on hover",
+        "rejection detail is not available on keyboard focus",
+        "rejection detail is not available on touch-style click",
+        "unverified claim was not consolidated once",
+        "browser/PDF citation mapping differs",
+        "follow-up retained the prior report gate state",
+        "assert_loopback_listener()",
+        "sentinel credential leaked",
+    )
+    for check in required_checks:
+        assert check in source
 
 
 def test_release_guards_reject_state_source_and_credential_material(tmp_path: Path) -> None:

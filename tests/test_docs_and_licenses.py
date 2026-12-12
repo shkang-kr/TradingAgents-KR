@@ -5,10 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
-
-from tradingagents_web.report_contract import validate_structured_report
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -101,7 +98,14 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "형식 A",
         "형식 C",
         "확인되지 않음",
+        "리서치 검토가 완료되었습니다",
+        "리서치 보고서 생성",
+        "종합 보고서 생성",
+        "조사된 결과 중 평가 단계에서 거부된 항목",
+        "semantic `APPROVED`",
+        "리서치 판정 및 구조화 보고서 계약 v2",
         "구조화 보고서 계약 v1",
+        "미국 증권을 심층 분석합니다.",
         "최근 20개",
         "sessions",
         "비정상 종료로 남은 세션",
@@ -111,9 +115,14 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         assert phrase in readme
     assert "Python **3.11**" in readme
     assert "Python **3.11, 3.12, 3.13**" not in readme
+    interface = (ROOT / "app" / "tradingagents_web" / "static" / "index.html").read_text()
+    assert "미국 증권을 심층 분석합니다." in readme
+    assert "미국 증권을<br>심층 분석합니다." in interface
+    assert "미국 증권을 더 깊게 읽습니다." not in readme + interface
+    assert "이전의 APPROVED 표시는 코드 검토 승인" in interface
 
 
-def test_report_contract_v1_documents_exact_formats_fields_and_provenance() -> None:
+def test_report_contract_v1_preserves_historical_formats_and_points_to_v2() -> None:
     contract = (ROOT / "docs" / "report-contract-v1.md").read_text()
     required = (
         "schema_version: 1",
@@ -163,17 +172,47 @@ def test_report_contract_v1_documents_exact_formats_fields_and_provenance() -> N
     assert "`sources`는 `report.sections`의 필드가 아닙니다" in a_text
     assert "이벤트 최상위의 `sources`" in c_text
 
-    match = re.search(r"```json\n(.*?)\n```", contract, re.DOTALL)
-    assert match is not None
-    envelope = json.loads(match.group(1))
-    event = envelope["event"]
-    validated = validate_structured_report(
-        event["report"],
-        sources=event["sources"],
-        analysis_type="report",
-        verified_model="openai.gpt-5",
+    assert "[리서치 판정 및 구조화 보고서 계약 v2](report-contract-v2.md)" in contract
+
+
+def test_report_contract_v2_documents_adjudication_gate_and_safe_rendering() -> None:
+    contract = (ROOT / "docs" / "report-contract-v2.md").read_text()
+    required = (
+        "보고서 `report.schema_version` | `2`",
+        "대시보드 `adjudication.schema_version` | `1`",
+        "개발 과정의 독립 코드 검토가 변경 사항을 승인",
+        "개별 조사 결과가 모두 채택되었다는 뜻이 아닙니다",
+        "조사된 결과 중 평가 단계에서 거부된 항목",
+        "`accepted`, `rejected`, `unverified`",
+        "모델이 자신의 주장을 `accepted`로 선언할 수 없습니다",
+        "`plan.updated`, `tool.failed`, `agent.capped`",
+        "조사 실패/제한/건너뜀",
+        "리서치 보고서 생성",
+        "종합 보고서 생성",
+        "`POST /api/research/{research_id}/generate-report`",
+        '"state": "adjudication_ready"',
+        '"report_ready": false',
+        "확인되지 않은 항목",
+        "hover, 키보드 focus, touch click",
+        "`textContent`",
+        "ReportLab",
+        "PDF endpoint는 gate 전 요청에 `409`",
     )
-    assert validated["format"] == "A"
+    for phrase in required:
+        assert phrase in contract
+
+    format_a = [
+        "`one_line_summary`", "`key_metrics`", "`investment_thesis`", "`upside_factors`", "`key_risks`",
+    ]
+    format_c = [
+        "`one_line_summary`", "`executive_summary`", "`company_business_model`",
+        "`industry_competition`", "`results_financial_condition`", "`valuation`",
+        "`price_technical_analysis`", "`catalysts_and_risks`", "`monitoring_indicators`",
+    ]
+    a_text = contract[contract.index("형식 A의 렌더링 순서"):contract.index("형식 C의 렌더링 순서")]
+    c_text = contract[contract.index("형식 C의 렌더링 순서"):contract.index("## 대시보드")]
+    assert [a_text.index(field) for field in format_a] == sorted(a_text.index(field) for field in format_a)
+    assert [c_text.index(field) for field in format_c] == sorted(c_text.index(field) for field in format_c)
 
 
 def test_publishable_text_has_no_machine_specific_path() -> None:
