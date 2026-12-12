@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
-from tradingagents_web.bridge import BridgeError
+from tradingagents_web.bridge import BridgeError, validate_event_envelope
 from tradingagents_web.private_file import write_private_json
 
 
@@ -115,3 +115,41 @@ def test_validation_errors_do_not_echo_body(monkeypatch, tmp_path: Path) -> None
         )
     assert response.status_code == 422
     assert sentinel not in response.text
+
+
+def test_sensitive_coordination_fields_are_rejected_without_reflection(capsys) -> None:
+    base = {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-01-02T15:04:05.000Z",
+        "session": "fixture-session",
+        "turn": "t1",
+        "event": {
+            "type": "tool.coordination",
+            "call": "call-1",
+            "state": "queued",
+            "attempt": 0,
+        },
+    }
+    sentinels = {
+        "quotaIdentity": "opaque-identity-sentinel",
+        "accountId": "raw-account-sentinel",
+        "apiKey": "raw-key-sentinel",
+        "question": "private-question-sentinel",
+        "requestArgs": "full-request-sentinel",
+        "url": "https://private-url-sentinel.invalid/path",
+        "sourceContent": "private-source-sentinel",
+    }
+    for field, sentinel in sentinels.items():
+        try:
+            validate_event_envelope(
+                {**base, "event": {**base["event"], field: sentinel}}
+            )
+        except BridgeError as error:
+            assert sentinel not in str(error)
+        else:
+            raise AssertionError(f"sensitive coordination field was accepted: {field}")
+    captured = capsys.readouterr()
+    for sentinel in sentinels.values():
+        assert sentinel not in captured.out
+        assert sentinel not in captured.err

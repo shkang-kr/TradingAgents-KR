@@ -20,6 +20,31 @@ class BridgeError(RuntimeError):
 
 
 MAX_JSONL_FRAME_BYTES = 4_000_000
+COORDINATION_STATES = frozenset(
+    {"queued", "waiting_quota", "waiting_cooldown", "in_flight", "retry_wait"}
+)
+SUCCESSFUL_TOOL_RESULTS = frozenset({"success"})
+FAILED_TOOL_RESULTS = frozenset(
+    {"cancelled", "deadline_exceeded", "provider_unavailable", "final_failure"}
+)
+SENSITIVE_COORDINATION_FIELDS = frozenset(
+    {
+        "account",
+        "accountId",
+        "apiKey",
+        "args",
+        "identity",
+        "key",
+        "origin",
+        "provider",
+        "question",
+        "quotaIdentity",
+        "request",
+        "requestArgs",
+        "sourceContent",
+        "url",
+    }
+)
 
 
 class EngineBridge:
@@ -210,6 +235,11 @@ def validate_event_envelope(value: Any) -> dict[str, Any]:
 
 def _validate_known_event(event: dict[str, Any]) -> None:
     event_type = event["type"]
+    if (
+        event_type in {"tool.coordination", "tool.completed", "tool.failed"}
+        and SENSITIVE_COORDINATION_FIELDS.intersection(event)
+    ):
+        raise BridgeError("도구 조정 이벤트에 허용되지 않은 필드가 있습니다")
     if event_type == "plan.updated":
         steps = event.get("steps")
         if not isinstance(steps, list) or any(
@@ -239,9 +269,7 @@ def _validate_known_event(event: dict[str, Any]) -> None:
         if (
             set(event) - allowed
             or not isinstance(event.get("call"), str)
-            or event.get("state") not in {
-                "queued", "waiting_quota", "waiting_cooldown", "in_flight", "retry_wait"
-            }
+            or event.get("state") not in COORDINATION_STATES
             or not _bounded_integer(event.get("attempt"), 0, 4)
             or ("waitMs" in event and not _bounded_number(event["waitMs"], 0, 600_000))
             or (
@@ -260,13 +288,15 @@ def _validate_known_event(event: dict[str, Any]) -> None:
             raise BridgeError("진행 이벤트가 올바르지 않습니다")
         if (
             event_type == "tool.completed"
-            and (event.get("result", "success") != "success" or not _valid_terminal_metrics(event))
+            and (
+                event.get("result", "success") not in SUCCESSFUL_TOOL_RESULTS
+                or not _valid_terminal_metrics(event)
+            )
         ):
             raise BridgeError("도구 완료 이벤트가 올바르지 않습니다")
     elif event_type == "tool.failed" and (
         not isinstance(event.get("call"), str)
-        or event.get("result", "final_failure")
-        not in {"cancelled", "deadline_exceeded", "provider_unavailable", "final_failure"}
+        or event.get("result", "final_failure") not in FAILED_TOOL_RESULTS
         or not _valid_terminal_metrics(event)
     ):
         raise BridgeError("도구 실패 이벤트가 올바르지 않습니다")

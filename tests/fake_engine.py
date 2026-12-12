@@ -183,6 +183,17 @@ class FixtureEngine:
         self.duplicate_approval_completion = False
         self.fail_after_approval_completion = False
         self.live_failure_fixture: dict[str, Any] | None = None
+        self.coordination_events: list[dict[str, Any]] = [
+            {
+                "type": "tool.coordination",
+                "call": "call-1",
+                "state": "waiting_quota",
+                "attempt": 1,
+                "waitMs": 1250,
+                "code": "quota",
+            }
+        ]
+        self.tool_failure_result: str | None = None
         self.settle_gate: threading.Event | None = None
         self.completion_sent = threading.Event()
         self.last_plan_steps: list[dict[str, str]] = []
@@ -350,26 +361,20 @@ class FixtureEngine:
                     },
                 )
             )
-            await on_event(
-                self._event(
-                    current_session,
-                    turn,
-                    {
-                        "type": "tool.coordination",
-                        "call": "call-1",
-                        "state": "waiting_quota",
-                        "attempt": 1,
-                        "waitMs": 1250,
-                        "code": "quota",
-                    },
+            for coordination_event in self.coordination_events:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        copy.deepcopy(coordination_event),
+                    )
                 )
-            )
             if not self.omit_tool_completion:
                 tool_event = (
                     {
                         "type": "tool.failed",
                         "call": "call-1",
-                        "result": "final_failure",
+                        "result": self.tool_failure_result or "final_failure",
                         "attempts": 1,
                         "waitMs": 1250,
                         "error": {"kind": "fixture", "message": "captured tool failure"},

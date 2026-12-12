@@ -240,6 +240,17 @@ class ResearchManager:
             envelope = _utf8_safe(envelope)
             event = envelope["event"]
             event_type = event["type"]
+            if event_type in {"turn.failed", "agent.failed", "tool.failed", "compaction.failed"}:
+                error = event.get("error", {})
+                event = {
+                    **event,
+                    "error": {
+                        "kind": error.get("kind", "failed"),
+                        "message": "분석 단계에서 오류가 발생했습니다.",
+                        **({"code": error["code"]} if isinstance(error.get("code"), str) else {}),
+                    },
+                }
+                envelope = {**envelope, "event": event}
             if event_type == "plan.updated":
                 try:
                     research.plan_steps = self._aligned_plan_steps(research, event["steps"])
@@ -344,20 +355,6 @@ class ResearchManager:
                 held_sources = sources
                 return
             failed = failed or event_type in {"turn.failed", "turn.cancelled"}
-            if event_type in {"turn.failed", "agent.failed", "tool.failed", "compaction.failed"}:
-                original = envelope["event"]
-                error = original.get("error", {})
-                envelope = {
-                    **envelope,
-                    "event": {
-                        **original,
-                        "error": {
-                            "kind": error.get("kind", "failed"),
-                            "message": "분석 단계에서 오류가 발생했습니다.",
-                            **({"code": error["code"]} if isinstance(error.get("code"), str) else {}),
-                        },
-                    },
-                }
             await research.publish(envelope)
 
         try:

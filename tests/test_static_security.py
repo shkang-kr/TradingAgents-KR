@@ -51,6 +51,11 @@ def test_static_client_uses_text_only_rendering_and_no_browser_storage() -> None
         assert token not in javascript
     assert "textContent" in javascript
     assert "createElement" in javascript
+    assert "activityStatusLabel" in javascript
+    assert 'retry_wait")' in javascript
+    assert "quotaIdentity" not in javascript
+    assert "accountId" not in javascript
+    assert "sourceContent" not in javascript
     assert "numberCitations" not in javascript
     assert "renderReport(payload.report, payload.sources || [])" in javascript
     assert 'payload.state === "adjudication_ready"' in javascript

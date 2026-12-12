@@ -555,7 +555,7 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
         browser.close()
 
 
-def test_coordination_wait_and_retry_statuses_use_natural_korean(live_server) -> None:
+def test_coordination_wait_retry_and_terminal_statuses_use_natural_korean(live_server) -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page()
@@ -565,10 +565,16 @@ def test_coordination_wait_and_retry_statuses_use_natural_korean(live_server) ->
               beginWorkspace("조정 상태", "report");
               handleEvent({type: "web.state", state: "running", phase: "approve"});
               handleEvent({event: {type: "tool.called", call: "call-1", name: "quote", args: {symbol: "TSLA"}}});
-              handleEvent({event: {type: "tool.coordination", call: "call-1", state: "waiting_quota", attempt: 1}});
+              handleEvent({event: {type: "tool.coordination", call: "call-1", state: "queued", attempt: 0}});
             }"""
         )
         row = page.locator("#progress-list li")
+        assert row.locator("strong").text_content() == "대기열"
+        page.evaluate(
+            """() => handleEvent({event: {
+              type: "tool.coordination", call: "call-1", state: "waiting_quota", attempt: 1
+            }})"""
+        )
         assert row.locator("strong").text_content() == "요청 간격 대기"
         page.evaluate(
             """() => handleEvent({event: {
@@ -576,22 +582,62 @@ def test_coordination_wait_and_retry_statuses_use_natural_korean(live_server) ->
             }})"""
         )
         assert row.locator("strong").text_content() == "공급자 제한 해제 대기"
+        for attempt in (1, 2):
+            page.evaluate(
+                """attempt => handleEvent({event: {
+                  type: "tool.coordination", call: "call-1", state: "retry_wait", attempt
+                }})""",
+                attempt,
+            )
+            assert row.locator("strong").text_content() == f"재시도 {attempt}/2"
         page.evaluate(
             """() => handleEvent({event: {
-              type: "tool.coordination", call: "call-1", state: "retry_wait", attempt: 1
-            }})"""
-        )
-        assert row.locator("strong").text_content() == "자료 요청 재시도 대기"
-        page.evaluate(
-            """() => handleEvent({event: {
-              type: "tool.completed", call: "call-1", result: "success", attempts: 2, waitMs: 1500,
+              type: "tool.completed", call: "call-1", result: "success", attempts: 3, waitMs: 1500,
               summary: "완료", chars: 2
             }})"""
         )
         assert row.locator("strong").text_content() == "완료"
-        assert page.locator("#progress-list li.failed").count() == 0
-        browser.close()
+        assert page.locator("#progress-list li.final_failure").count() == 0
 
+        terminal_labels = {
+            "cancelled": "중지",
+            "deadline_exceeded": "기한 초과",
+            "provider_unavailable": "공급자 이용 불가",
+            "final_failure": "최종 실패",
+        }
+        for result, label in terminal_labels.items():
+            page.evaluate(
+                """result => handleEvent({event: {
+                  type: "tool.failed", call: "call-1", result, attempts: 1, waitMs: 10,
+                  error: {kind: "fixture", message: "표시하지 않음"}
+                }})""",
+                result,
+            )
+            assert row.locator("strong").text_content() == label
+            assert row.get_attribute("data-status") == result
+
+        page.evaluate(
+            """() => renderActivitySnapshot([{
+              kind: "tool", id: "call-replay", status: "active",
+              coordination_state: "retry_wait", attempts: 2,
+              event: {type: "tool.coordination", call: "call-replay", state: "retry_wait",
+                attempt: 2, name: "quote", args: {symbol: "TSLA"}, label: "TSLA quote"}
+            }])"""
+        )
+        replay = page.locator("#progress-list li")
+        assert replay.locator("span").text_content() == "시세 조회 · TSLA"
+        assert replay.locator("strong").text_content() == "재시도 2/2"
+        page.evaluate(
+            """() => renderActivitySnapshot([{
+              kind: "tool", id: "call-replay", status: "failed",
+              coordination_state: "retry_wait", terminal_result: "deadline_exceeded",
+              attempts: 2, wait_ms: 1500,
+              event: {type: "tool.failed", call: "call-replay", name: "quote",
+                args: {symbol: "TSLA"}, label: "TSLA quote"}
+            }])"""
+        )
+        assert replay.locator("strong").text_content() == "기한 초과"
+        browser.close()
 
 def test_unverified_one_line_summary_only_appears_in_bottom_context(live_server) -> None:
     report = structured_report_fixture("report", "openai.gpt-5")

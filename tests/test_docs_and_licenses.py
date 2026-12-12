@@ -135,6 +135,8 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "Tauric 요청 조정",
         "정확한 60초 구간당 최대 48회",
         "TRADINGAGENTS_PROVIDER_COORDINATION=enforce|observe|off",
+        "목표치는 분당 1~50회",
+        "재시도는 0~3회",
         "다른 컴퓨터나 다른 Tauric 클라이언트를 제어하지 못합니다",
     )
     for phrase in required:

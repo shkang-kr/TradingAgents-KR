@@ -829,8 +829,21 @@ def test_coordination_event_validation_is_closed_and_bounded() -> None:
         },
     }
     assert validate_event_envelope(envelope) is envelope
+    sentinels = {
+        "quotaIdentity": "identity-sentinel",
+        "accountId": "account-sentinel",
+        "apiKey": "key-sentinel",
+        "question": "question-sentinel",
+        "requestArgs": {"symbol": "request-sentinel"},
+        "url": "https://url-sentinel.invalid/private",
+        "sourceContent": "source-sentinel",
+    }
+    for field, sentinel in sentinels.items():
+        with pytest.raises(BridgeError):
+            validate_event_envelope(
+                {**envelope, "event": {**envelope["event"], field: sentinel}}
+            )
     for invalid in (
-        {**envelope["event"], "quotaIdentity": "secret"},
         {**envelope["event"], "state": "failed"},
         {**envelope["event"], "attempt": 5},
         {**envelope["event"], "waitMs": 600_001},
@@ -857,3 +870,114 @@ def test_coordination_event_validation_is_closed_and_bounded() -> None:
     completed["event"].update(result="final_failure", attempts=2, waitMs=500)
     with pytest.raises(BridgeError):
         validate_event_envelope(completed)
+
+    failed = {
+        **envelope,
+        "event": {
+            "type": "tool.failed",
+            "call": "call-1",
+            "result": "deadline_exceeded",
+            "attempts": 2,
+            "waitMs": 500,
+            "error": {"kind": "timeout", "message": "private upstream detail"},
+        },
+    }
+    assert validate_event_envelope(failed) is failed
+    for result in ("success", "budget_skipped", "cache_hit"):
+        with pytest.raises(BridgeError):
+            validate_event_envelope(
+                {**failed, "event": {**failed["event"], "result": result}}
+            )
+    with pytest.raises(BridgeError):
+        validate_event_envelope(
+            {**failed, "event": {**failed["event"], "url": "https://private.invalid"}}
+        )
+
+
+def test_retry_success_keeps_wait_metrics_without_plan_failure(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.coordination_events = [
+        {"type": "tool.coordination", "call": "call-1", "state": "queued", "attempt": 0},
+        {
+            "type": "tool.coordination",
+            "call": "call-1",
+            "state": "waiting_quota",
+            "attempt": 1,
+            "waitMs": 1250,
+            "code": "quota",
+        },
+        {
+            "type": "tool.coordination",
+            "call": "call-1",
+            "state": "waiting_cooldown",
+            "attempt": 1,
+            "waitMs": 1400,
+            "code": "cooldown",
+        },
+        {
+            "type": "tool.coordination",
+            "call": "call-1",
+            "state": "retry_wait",
+            "attempt": 1,
+            "waitMs": 1500,
+            "code": "rate_limited",
+        },
+    ]
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        wait_for_state(client, research_id, "adjudication_ready")
+        events = stream_payloads(client, research_id)
+        states = [
+            item["event"]["state"]
+            for item in events
+            if item.get("event", {}).get("type") == "tool.coordination"
+        ]
+        assert states == ["queued", "waiting_quota", "waiting_cooldown", "retry_wait"]
+        final = events[-1]
+        tool = next(item for item in final["activity"] if item["kind"] == "tool")
+        assert tool["status"] == "done"
+        assert tool["terminal_result"] == "success"
+        assert tool["coordination_state"] == "retry_wait"
+        assert tool["attempts"] == 2
+        assert tool["wait_ms"] == 1500
+        assert tool["event"]["label"] == "NVDA daily price history"
+        assert final["adjudication"]["plan_execution"]["failed_steps"] == []
+        assert not any(item.get("event", {}).get("type") == "tool.failed" for item in events)
+
+
+@pytest.mark.parametrize("terminal_result", ["cancelled", "deadline_exceeded"])
+def test_terminal_coordination_results_are_sanitized_and_replayed(
+    monkeypatch, tmp_path: Path, terminal_result: str
+) -> None:
+    engine = FixtureEngine()
+    engine.mixed_plan_outcomes = True
+    engine.tool_failure_result = terminal_result
+    engine.coordination_events = [
+        {
+            "type": "tool.coordination",
+            "call": "call-1",
+            "state": "waiting_cooldown",
+            "attempt": 1,
+            "waitMs": 1250,
+            "code": "cooldown",
+        }
+    ]
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        wait_for_state(client, research_id, "adjudication_ready")
+        final = stream_payloads(client, research_id)[-1]
+        tool = next(item for item in final["activity"] if item["kind"] == "tool")
+        assert tool["status"] == "failed"
+        assert tool["terminal_result"] == terminal_result
+        assert tool["coordination_state"] == "waiting_cooldown"
+        assert tool["event"]["label"] == "NVDA daily price history"
+        assert tool["event"]["error"]["message"] == "분석 단계에서 오류가 발생했습니다."
+        assert "captured tool failure" not in json.dumps(final, ensure_ascii=False)
+        execution = final["adjudication"]["plan_execution"]
+        assert len(execution["failed_steps"]) == 1

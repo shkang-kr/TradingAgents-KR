@@ -59,10 +59,11 @@ const PLAN_STATUS_LABELS = {
   pending: "대기", active: "수행 중", done: "완료", skipped: "건너뜀 · 완료 확인되지 않음"
 };
 const ACTIVITY_STATUS_LABELS = {
-  active: "수행 중", done: "완료", failed: "실패", capped: "제한 도달",
-  queued: "요청 대기열 등록", waiting_quota: "요청 간격 대기",
-  waiting_cooldown: "공급자 제한 해제 대기", retry_wait: "자료 요청 재시도 대기",
-  in_flight: "자료 요청 중"
+  active: "수행 중", done: "완료", failed: "최종 실패", capped: "제한 도달",
+  queued: "대기열", waiting_quota: "요청 간격 대기",
+  waiting_cooldown: "공급자 제한 해제 대기", in_flight: "자료 요청 중",
+  success: "완료", cancelled: "중지", deadline_exceeded: "기한 초과",
+  provider_unavailable: "공급자 이용 불가", final_failure: "최종 실패"
 };
 
 const REPORT_SECTIONS = {
@@ -289,7 +290,7 @@ function handleEvent(payload) {
     case "tool.coordination": {
       const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
       const status = typeof event.state === "string" ? event.state : "active";
-      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", status);
+      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", status, event.attempt);
       break;
     }
     case "tool.completed": {
@@ -299,7 +300,7 @@ function handleEvent(payload) {
     }
     case "tool.failed": {
       const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
-      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", "failed");
+      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", event.result || "final_failure");
       break;
     }
     case "notice":
@@ -448,7 +449,15 @@ function renderApprovedPlan(steps) {
   });
 }
 
-function updateActivity(key, label, status) {
+function activityStatusLabel(status, attempt) {
+  if (status === "retry_wait") {
+    const retry = Number.isInteger(attempt) && attempt >= 1 && attempt <= 2 ? attempt : 1;
+    return `재시도 ${retry}/2`;
+  }
+  return ACTIVITY_STATUS_LABELS[status] || "상태 확인되지 않음";
+}
+
+function updateActivity(key, label, status, attempt) {
   let item = state.activityItems.get(key);
   if (!item) {
     item = document.createElement("li");
@@ -459,7 +468,7 @@ function updateActivity(key, label, status) {
   const text = document.createElement("span");
   const stateText = document.createElement("strong");
   setText(text, label);
-  setText(stateText, ACTIVITY_STATUS_LABELS[status] || "상태 확인되지 않음");
+  setText(stateText, activityStatusLabel(status, attempt));
   item.dataset.status = status;
   item.className = status;
   item.append(text, stateText);
@@ -472,10 +481,16 @@ function renderActivitySnapshot(activity) {
   activity.forEach((item) => {
     const event = item && item.event && typeof item.event === "object" ? item.event : {};
     const label = item && item.kind === "agent" ? agentLabel(event.agent) : toolLabel(event);
-    const status = item && item.status === "active" && typeof item.coordination_state === "string"
-      ? item.coordination_state
-      : item && item.status;
-    updateActivity(`${item && item.kind}:${item && item.id}`, label, status);
+    let status = item && item.status;
+    if (item && item.kind === "tool") {
+      if (item.status === "active" && typeof item.coordination_state === "string") {
+        status = item.coordination_state;
+      } else if (typeof item.terminal_result === "string") {
+        status = item.terminal_result === "success" ? "done" : item.terminal_result;
+      }
+    }
+    const attempt = status === "retry_wait" ? (event.attempt || item.attempts) : undefined;
+    updateActivity(`${item && item.kind}:${item && item.id}`, label, status, attempt);
   });
 }
 
