@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to add bounded provider coordination limits.
 /**
  * The engineering bounds the modules share, in one place. User-facing limits (what a question or an agent
  * may use) are resolved from settings (config/limits.ts) and passed to their consumers; the bounds below
@@ -26,6 +27,21 @@ export const REQUEST_MS = {
   updateStart: 30_000,
   /** A Bun runtime package downloaded to build a release. */
   runtimeDownload: 300_000,
+} as const;
+
+/** Safe, bounded defaults for same-host provider request coordination. */
+export const PROVIDER_COORDINATION = {
+  target: { min: 1, max: 50, default: 48 },
+  windowMs: { min: 1_000, max: 300_000, default: 60_000 },
+  spacingMs: { min: 0, max: 300_000, default: 1_250 },
+  retries: { min: 0, max: 3, default: 2 },
+  waitMs: { min: 0, max: 600_000 },
+  requiredWaitMs: { default: 150_000 },
+  optionalWaitMs: { default: 20_000 },
+  retryElapsedMs: { min: 0, max: 600_000, default: 180_000 },
+  queue: { min: 1, max: 2_048, default: 256 },
+  requestTimeoutMs: REQUEST_MS.tauric,
+  jitterMs: 500,
 } as const;
 
 /** Bytes of one answer read from Tauric or Polymarket; a longer answer is the source being unavailable. */

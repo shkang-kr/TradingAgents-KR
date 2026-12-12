@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to add the provider coordination kill switch.
 /**
  * Every environment variable the app reads at runtime, by setting. The terminal's own conventions
  * (colour, locale) are read where the theme is chosen.
@@ -19,6 +20,8 @@ export const ENV = {
   modelKey: envName("MODEL_API_KEY"),
   tauricKey: "TAURIC_API_KEY",
   sync: envName("SYNC"),
+  /** enforce (default), observe, or off. Off is the explicit provider-coordination kill switch. */
+  providerCoordination: envName("PROVIDER_COORDINATION"),
   /** Set to anything: no check for a newer release. */
   noUpdateCheck: envName("NO_UPDATE_CHECK"),
 } as const;

@@ -1,6 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
-// Modified by TradingAgents Web contributors in 2026 to ignore structured model profiles in legacy key collection.
+// Modified by TradingAgents Web contributors in 2026 to ignore structured model profiles in legacy key collection and add bounded provider coordination settings.
 /**
  * The user's settings, from `config.json` and `credentials.json` in the home directory, with
  * environment variables taking precedence field by field (flags over both), and the writers of
@@ -27,6 +27,10 @@ import {
   type SamplingSettings,
 } from "../contracts/index.js";
 import { KEYS, type Limits } from "../contracts/limits.js";
+import {
+  parseCoordinationPolicy,
+  type CoordinationPolicy,
+} from "../data/coordination/index.js";
 import { UnsafeFileError, writePrivate } from "../store/index.js";
 import { type CredentialName, credentialKey, readCredentials, writeCredentials } from "./credentials.js";
 import { ENV, KEY_VARS } from "./env.js";
@@ -100,6 +104,8 @@ export type Settings = {
   keyFrom: Partial<Record<HostedProvider, string>>;
   /** What a question and its agents may use: config.json `limits`, then any given on the command line. */
   limits: Limits;
+  /** Same-host Tauric pacing and retry policy. */
+  dataCoordination: CoordinationPolicy;
   /** What could not be used and why, without values; the CLI shows these. */
   problems: string[];
 };
@@ -120,6 +126,11 @@ export async function loadSettings(
 ): Promise<Settings> {
   const problems: string[] = [];
   const file = await readConfigFile(paths.config, problems);
+  const coordination = parseCoordinationPolicy(
+    file.dataCoordination,
+    env[ENV.providerCoordination],
+  );
+  problems.push(...coordination.problems);
   const { modelEndpoint: storedEndpoint, ...credentials } = await readCredentials(
     paths.credentials,
     problems,
@@ -312,6 +323,7 @@ export async function loadSettings(
     keys,
     keyFrom,
     limits: resolved.limits,
+    dataCoordination: coordination.policy,
     problems,
   };
 }
@@ -358,6 +370,7 @@ async function readConfigFile(
   providers?: ProviderBlocks;
   sync?: unknown;
   limits?: unknown;
+  dataCoordination?: unknown;
   reasoning?: unknown;
   modelNamed?: boolean;
 }> {
@@ -387,6 +400,7 @@ async function readConfigFile(
     ...(model === undefined ? {} : { modelNamed: true }),
     ...(json.sync === undefined ? {} : { sync: json.sync }),
     ...(json.limits === undefined ? {} : { limits: json.limits }),
+    ...(json.dataCoordination === undefined ? {} : { dataCoordination: json.dataCoordination }),
   };
   if (typeof model === "string") {
     const choice = parseChoice(model, (problem) =>
