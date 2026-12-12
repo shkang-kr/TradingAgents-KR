@@ -467,11 +467,19 @@ def assert_pdf_section_content(
     expected_by_heading: dict[str, list[str]],
 ) -> None:
     blocks = pdf_section_blocks(text, expected_headings)
+    expected_owners: dict[str, set[str]] = {}
+    for owner, expected_values in expected_by_heading.items():
+        for expected in expected_values:
+            expected_owners.setdefault(expected, set()).add(owner)
     for owner, expected_values in expected_by_heading.items():
         for expected in expected_values:
             if expected not in blocks[owner]:
                 raise AssertionError(f"PDF section {owner} is missing: {expected}")
-            foreign = [heading for heading, body in blocks.items() if heading != owner and expected in body]
+            foreign = [
+                heading
+                for heading, body in blocks.items()
+                if heading not in expected_owners[expected] and expected in body
+            ]
             if foreign:
                 raise AssertionError(f"PDF content for {owner} appeared in {foreign}: {expected}")
 
