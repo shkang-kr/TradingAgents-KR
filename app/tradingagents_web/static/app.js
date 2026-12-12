@@ -11,7 +11,6 @@ const state = {
 };
 const CANCEL_TIMEOUT_MS = 10000;
 const UNAVAILABLE_TEXT = "확인되지 않음: 내용이 제공되지 않음";
-const UNAVAILABLE_PREFIX = "확인되지 않음:";
 const EMPTY_SOURCES_TEXT = "출처 없음";
 const byId = (id) => document.getElementById(id);
 
@@ -550,7 +549,8 @@ function openAdjudicationList(card) {
       const row = document.createElement("li");
       const text = document.createElement("h3");
       const details = document.createElement("dl");
-      setText(text, item.text || item.plan_step || findingText(item));
+      const isFinding = ["accepted", "rejected", "unverified"].includes(item.disposition);
+      setText(text, isFinding ? findingText(item) : (item.text || item.plan_step || UNAVAILABLE_TEXT));
       detailRow(details, "상태", item.execution_status || ({accepted: "평가 채택", rejected: "평가 거부", unverified: "확인되지 않음"}[item.disposition] || "상태 확인 필요"));
       detailRow(details, "사유", item.reason || "별도 사유 없음");
       detailRow(details, "계획 단계", item.plan_step || item.text || "연결된 계획 단계 없음");
@@ -697,11 +697,8 @@ function renderReport(report, sources) {
     ? report.one_line_summary : null;
   if (summary && summary.disposition === "accepted") {
     setText(elements.reportSummaryText, displayValue(summary.text));
-  } else {
-    setText(elements.reportSummaryText, `${UNAVAILABLE_PREFIX} ${displayValue(summary && summary.reason)}`);
-    if (summary && summary.disposition === "rejected") {
-      elements.reportSummaryDetail.append(rejectionControl(summary, findingText(summary)));
-    }
+  } else if (summary && summary.disposition === "rejected") {
+    elements.reportSummaryDetail.append(rejectionControl(summary, findingText(summary)));
   }
 
   if (format === "C") {

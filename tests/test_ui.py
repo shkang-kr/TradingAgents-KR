@@ -120,6 +120,10 @@ def generate_report_from_dashboard(page, analysis_type: str) -> None:
         cards.nth(index).click()
         assert page.locator("#adjudication-dialog").is_visible()
         assert page.locator("#adjudication-list li").count() >= 1
+        if analysis_type == "report" and index == 3:
+            assert "검증 지표: 100 [1]" in page.locator(
+                "#adjudication-list h3"
+            ).all_text_contents()
         page.locator("#close-adjudication-dialog").click()
     label = "리서치 보고서 생성" if analysis_type == "report" else "종합 보고서 생성"
     page.get_by_role("button", name=label, exact=True).click()
@@ -535,7 +539,7 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
         browser.close()
 
 
-def test_unverified_one_line_summary_uses_bold_fallback_and_bottom_context(live_server) -> None:
+def test_unverified_one_line_summary_only_appears_in_bottom_context(live_server) -> None:
     report = structured_report_fixture("report", "openai.gpt-5")
     report["one_line_summary"].update(
         text="확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다.",
@@ -558,12 +562,60 @@ def test_unverified_one_line_summary_uses_bold_fallback_and_bottom_context(live_
             }""",
             {"report": report, "sources": sources},
         )
-        summary = page.locator("#report-summary-text")
-        assert summary.text_content() == "확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다."
-        assert int(summary.evaluate("node => getComputedStyle(node).fontWeight")) >= 700
-        assert "근거를 확보하지 못한 한 줄 요약" in page.locator("#unverified-list").text_content()
+        assert page.locator("#report-summary-text").text_content() == ""
+        assert page.locator("#report-summary-detail").text_content() == ""
+        unverified = page.locator("#unverified-list")
+        assert unverified.get_by_text("근거를 확보하지 못한 한 줄 요약", exact=True).count() == 1
+        assert "주장을 확인할 근거가 제공되지 않았습니다." in unverified.text_content()
         assert page.locator("#report-body [data-section]").first.get_attribute("data-section") == "metadata"
         assert page.locator("#report-body [data-section]").nth(1).get_attribute("data-section") == "one_line_summary"
+        browser.close()
+
+
+def test_rejected_one_line_summary_is_struck_with_evaluation_details(live_server) -> None:
+    report = structured_report_fixture("report", "openai.gpt-5")
+    report["one_line_summary"].update(
+        text="평가에서 거부된 한 줄 요약",
+        original_text="평가에서 거부된 한 줄 요약",
+        disposition="rejected",
+        reason="출처의 내용이 서로 충돌해 평가에서 제외했습니다.",
+        source_ids=["e1"],
+        unavailable=False,
+    )
+    sources = [
+        {
+            "n": 1,
+            "id": "e1",
+            "tool": "fixture",
+            "label": "자료",
+            "subject": "검증 대상",
+            "source": "fixture",
+            "asOf": "2026-01-02",
+        }
+    ]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.evaluate(
+            """payload => {
+              beginWorkspace("한 줄 요약 거부", "report");
+              renderReport(payload.report, payload.sources);
+              show(elements.reportPanel, true);
+            }""",
+            {"report": report, "sources": sources},
+        )
+        assert page.locator("#report-summary-text").text_content() == ""
+        rejected = page.locator("#report-summary-detail .rejected-trigger")
+        assert rejected.text_content() == "평가에서 거부된 한 줄 요약"
+        assert rejected.evaluate("node => getComputedStyle(node).textDecorationLine") == "line-through"
+        rejected.focus()
+        popover = page.locator("#report-summary-detail .rejection-popover")
+        assert popover.is_visible()
+        assert "출처의 내용이 서로 충돌해 평가에서 제외했습니다." in popover.text_content()
+        assert "계약 검증기 · 근거 및 인용 평가" in popover.text_content()
+        assert "확인되지 않음" not in page.locator("#report-summary").text_content()
+        assert "평가에서 거부된 한 줄 요약" not in page.locator("#unverified-list").text_content()
         browser.close()
 
 

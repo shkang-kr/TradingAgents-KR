@@ -289,21 +289,17 @@ def build_report_pdf(
     report_story.append(_paragraph("핵심 요약", heading))
     if summary["disposition"] == "accepted":
         report_story.append(_paragraph(_display(summary.get("text")), summary_style))
-    else:
+    elif summary["disposition"] == "rejected":
+        report_story.append(_rejected_paragraph(_finding_text(summary), summary_style))
         report_story.append(
-            _paragraph(f"확인되지 않음: {_display(summary.get('reason'))}", summary_style)
-        )
-        if summary["disposition"] == "rejected":
-            report_story.append(_rejected_paragraph(_finding_text(summary), body))
-            report_story.append(
-                _paragraph(
-                    "거부 사유: "
-                    f"{_display(summary.get('reason'))} · 평가: {_display(summary.get('actor'))} / "
-                    f"{_display(summary.get('stage'))} · 계획 단계: {_display(summary.get('plan_step'))} · "
-                    f"출처: {_source_context(summary, content.sources)}",
-                    compact,
-                )
+            _paragraph(
+                "거부 사유: "
+                f"{_display(summary.get('reason'))} · 평가: {_display(summary.get('actor'))} / "
+                f"{_display(summary.get('stage'))} · 계획 단계: {_display(summary.get('plan_step'))} · "
+                f"출처: {_source_context(summary, content.sources)}",
+                compact,
             )
+        )
 
     unverified: list[dict[str, Any]] = []
     if summary["disposition"] == "unverified":

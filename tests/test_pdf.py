@@ -199,6 +199,44 @@ def test_format_a_body_is_one_page_and_uses_fixed_order_with_matching_citations(
     assert "javascript:alert(1)" in text
 
 
+def test_pdf_rejected_one_line_summary_is_struck_with_evaluation_details(monkeypatch) -> None:
+    content = _content("report")
+    report = copy.deepcopy(content.report)
+    report["one_line_summary"].update(
+        text="평가에서 거부된 한 줄 요약",
+        original_text="평가에서 거부된 한 줄 요약",
+        disposition="rejected",
+        reason="출처의 내용이 서로 충돌해 평가에서 제외했습니다.",
+        source_ids=["e1"],
+        unavailable=False,
+    )
+    rejected_texts: list[str] = []
+    original_rejected_paragraph = pdf_module._rejected_paragraph
+
+    def capture_rejected(text, style):
+        rejected_texts.append(text)
+        return original_rejected_paragraph(text, style)
+
+    monkeypatch.setattr(pdf_module, "_rejected_paragraph", capture_rejected)
+    rejected = ReportContent(
+        question=content.question,
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=content.approved_scope,
+        revisions=content.revisions,
+        report=report,
+        sources=content.sources,
+    )
+    _, text = _pdf_text(build_report_pdf(rejected, include_cover=False, include_approved_scope=False))
+    assert rejected_texts[0] == "평가에서 거부된 한 줄 요약"
+    assert text.count("평가에서 거부된 한 줄 요약") == 1
+    assert "출처의 내용이 서로 충돌해 평가에서 제외했습니다." in text
+    assert "계약 검증기 / 근거 및 인용 평가" in text
+    assert "확인되지 않음: 출처의 내용이 서로 충돌해 평가에서 제외했습니다." not in text
+    assert text.index("평가에서 거부된 한 줄 요약") < text.index("핵심 지표")
+
+
 def test_pdf_renders_cited_metadata_once() -> None:
     content = _content("report")
     report = copy.deepcopy(content.report)
@@ -365,12 +403,14 @@ def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> N
     assert len(reader.pages) == 1
     assert "승인된 범위" not in text
     normalized_text = text.replace("\n", "")
-    assert normalized_text.count(UNAVAILABLE_TEXT) >= 2
+    assert normalized_text.count(UNAVAILABLE_TEXT) >= 1
     assert text.count("확인할 원문") == 4
     assert "확인되지 않은 항목" in text
-    assert "확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다." in normalized_text
-    assert normalized_text.index("확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다.") < normalized_text.index("핵심 지표")
-    assert "근거를 확보하지 못한 요약" in text
+    assert "확인되지 않음: 주장을 확인할 근거가 제공되지 않았습니다." not in normalized_text
+    assert text.count("근거를 확보하지 못한 요약") == 1
+    assert text.index("확인되지 않은 항목") < text.index("근거를 확보하지 못한 요약")
+    assert text.index("근거를 확보하지 못한 요약") < text.index("Sources")
+    assert "사유: 주장을 확인할 근거가 제공되지 않았습니다." in text
     assert "사유: 내용이 제공되지 않아 확인할 수 없" in text
     assert "출처 없음" in text
 
