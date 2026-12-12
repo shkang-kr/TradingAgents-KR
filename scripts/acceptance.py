@@ -562,7 +562,7 @@ def drive_report(page: Page, case: dict[str, Any], pdf_path: Path) -> None:
     assert_adjudication_dashboard(page, case, "followup")
     page.get_by_role("button", name=case["generate_label"], exact=True).click()
     browser_citations = assert_browser_report(page, case, "followup")
-    if page.locator("#progress-list li").count() != 3:
+    if page.locator("#progress-list li").count() != 5:
         raise AssertionError("follow-up progress contains mixed turn entries")
     if page.locator("#progress-list li[data-status='done']").count() != 3:
         raise AssertionError("follow-up activity did not settle")
