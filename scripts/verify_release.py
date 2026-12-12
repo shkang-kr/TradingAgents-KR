@@ -20,24 +20,10 @@ from build_release import (
     current_target,
     release_files,
     sha256,
+    validate_release_path,
+    validate_release_payload,
     version,
 )
-
-FORBIDDEN_PARTS = {
-    ".git",
-    ".github",
-    ".venv",
-    "node_modules",
-    "tests",
-    "test-results",
-    "playwright-report",
-    "__pycache__",
-    ".pytest_cache",
-    ".ruff_cache",
-    "sessions",
-    "reports",
-    "state",
-}
 
 
 def parse_archive(path: Path) -> tuple[str, str]:
@@ -73,9 +59,10 @@ def verify_archive(path: Path, source: Path = ROOT, run_engine: bool = True) -> 
         engine_count = 0
         for info in infos:
             member = PurePosixPath(info.filename)
-            if member.is_absolute() or ".." in member.parts or any(part in FORBIDDEN_PARTS for part in member.parts):
+            if member.is_absolute() or ".." in member.parts:
                 raise ValueError(f"unsafe archive member: {info.filename}")
             relative = Path(*member.parts[1:])
+            validate_release_path(relative)
             if relative == ENGINE:
                 engine_count += 1
             unix_mode = info.external_attr >> 16
@@ -85,8 +72,7 @@ def verify_archive(path: Path, source: Path = ROOT, run_engine: bool = True) -> 
             if stat.S_IMODE(unix_mode) != expected_mode:
                 raise ValueError(f"unexpected file mode for {info.filename}")
             payload = archive.read(info)
-            if b"/Users/" in payload or b"/home/runner/work/" in payload:
-                raise ValueError(f"absolute user path found in {info.filename}")
+            validate_release_payload(relative, payload, source)
         if engine_count != 1:
             raise ValueError("archive must contain exactly one standalone engine")
     checksum_file = path.parent / "SHA256SUMS"

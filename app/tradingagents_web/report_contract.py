@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import re
+import unicodedata
 from datetime import date
 from typing import Any
 
@@ -29,8 +30,19 @@ REPORT_SECTION_ORDER = {
         "monitoring_indicators",
     ),
 }
-_CITATION = re.compile(r"\[(\d+(?:,\s*\d+)*)\]")
-_RAW_EVIDENCE = re.compile(r"\[\s*e[1-9]\d*", re.IGNORECASE)
+_CITATION = re.compile(r"\[([0-9]+(?:,[ \t\r\n]*[0-9]+)*)\]")
+_BRACKET = re.compile(r"\[([^\]]*)\]")
+_NESTED_BRACKET = re.compile(r"\[[^\]]*\[")
+_VALID_CITATION_CONTENT = re.compile(r"[0-9]+(?:,[ \t\r\n]*[0-9]+)*")
+_NUMERIC_CITATION_SHAPE = re.compile(r"[\d,.;/·~〜～\-\u2013\u2014\s\uFEFF]+")
+_DECIMAL = re.compile(r"\d")
+_EVIDENCE_HINT = re.compile(r"(?:^|[^\w])[eE]\d+(?=$|[^\w])")
+_LEADING_FINAL_CITATION = re.compile(r"^\s*(\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\])")
+_QUANTITATIVE = re.compile(
+    r"(?:\d[\d,.]*\s*(?:조|억)(?:\s*\d[\d,.]*\s*(?:조|억))*\s*원?|"
+    r"\d[\d,.]*\s*(?:%|퍼센트|×|[xX]|달러|원|배|bps|큐비트)|[$€₩]\s*\d)",
+    re.IGNORECASE,
+)
 
 
 class ReportContractError(ValueError):
@@ -45,6 +57,13 @@ def expected_format(analysis_type: str) -> str:
     raise ReportContractError("지원하지 않는 보고서 형식입니다")
 
 
+def _citation_content_looks_like(content: str) -> bool:
+    return _EVIDENCE_HINT.search(content) is not None or (
+        _NUMERIC_CITATION_SHAPE.fullmatch(content) is not None
+        and _DECIMAL.search(content) is not None
+    )
+
+
 def validate_structured_report(
     value: Any,
     *,
@@ -57,7 +76,7 @@ def validate_structured_report(
     if value["schema_version"] != REPORT_SCHEMA_VERSION or isinstance(value["schema_version"], bool):
         raise ReportContractError("지원하지 않는 보고서 버전입니다")
     report_format = value["format"]
-    if report_format not in REPORT_SECTION_ORDER:
+    if not isinstance(report_format, str) or report_format not in REPORT_SECTION_ORDER:
         raise ReportContractError("지원하지 않는 보고서 형식입니다")
     if analysis_type is not None and report_format != expected_format(analysis_type):
         raise ReportContractError("선택한 분석 유형과 보고서 형식이 다릅니다")
@@ -70,16 +89,21 @@ def validate_structured_report(
         item = metadata[name]
         if item is not None and (not isinstance(item, str) or not item.strip()):
             raise ReportContractError("보고서 메타데이터가 올바르지 않습니다")
+        if isinstance(item, str):
+            _validate_display_text(item)
     report_date = metadata["report_date"]
     if not isinstance(report_date, str):
         raise ReportContractError("보고서 기준일이 올바르지 않습니다")
     try:
-        date.fromisoformat(report_date)
+        parsed_report_date = date.fromisoformat(report_date)
     except ValueError as error:
         raise ReportContractError("보고서 기준일이 올바르지 않습니다") from error
+    if parsed_report_date.isoformat() != report_date:
+        raise ReportContractError("보고서 기준일이 올바르지 않습니다")
     model = metadata["verified_model"]
     if not isinstance(model, str) or not model.strip():
         raise ReportContractError("검증 모델이 올바르지 않습니다")
+    _validate_unicode(model)
     if verified_model is not None and model != verified_model:
         raise ReportContractError("검증 모델이 일치하지 않습니다")
 
@@ -98,17 +122,45 @@ def validate_structured_report(
             for item in items:
                 _validate_block(item)
 
-    source_numbers = {
-        source.get("n")
-        for source in sources
-        if isinstance(source, dict)
-        and isinstance(source.get("n"), int)
-        and not isinstance(source.get("n"), bool)
-        and source["n"] > 0
-    }
+    source_mappings: list[tuple[int, str]] = []
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ReportContractError("출처가 올바르지 않습니다")
+        number = source.get("n")
+        evidence_id = source.get("id")
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or number <= 0
+            or not isinstance(evidence_id, str)
+            or not evidence_id
+        ):
+            raise ReportContractError("출처가 올바르지 않습니다")
+        for name in ("id", "tool", "label", "subject", "source", "asOf"):
+            source_text = source.get(name)
+            if source_text is not None:
+                if not isinstance(source_text, str):
+                    raise ReportContractError("출처가 올바르지 않습니다")
+                _validate_unicode(source_text)
+        source_mappings.append((number, evidence_id))
+    source_numbers = {number for number, _evidence_id in source_mappings}
+    source_ids = {evidence_id for _number, evidence_id in source_mappings}
+    if len(source_numbers) != len(source_mappings) or len(source_ids) != len(source_mappings):
+        raise ReportContractError("출처 식별자가 중복되었습니다")
+
+    _validate_quantitative_evidence(value, source_numbers)
+
     for text in _report_text(value):
-        if _RAW_EVIDENCE.search(text):
-            raise ReportContractError("원시 근거 식별자가 남아 있습니다")
+        open_bracket = text.rfind("[")
+        if open_bracket > text.rfind("]") and _citation_content_looks_like(text[open_bracket + 1 :]):
+            raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
+        if _NESTED_BRACKET.search(text):
+            raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
+        for match in _BRACKET.finditer(text):
+            content = match.group(1)
+            citation_like = _citation_content_looks_like(content)
+            if citation_like and _VALID_CITATION_CONTENT.fullmatch(content) is None:
+                raise ReportContractError("보고서 인용 형식이 올바르지 않습니다")
         for match in _CITATION.finditer(text):
             cited = {int(number.strip()) for number in match.group(1).split(",")}
             if not cited.issubset(source_numbers):
@@ -140,6 +192,74 @@ def _validate_metric(value: Any) -> None:
 def _validate_display_text(value: Any) -> None:
     if not isinstance(value, str) or not value.strip():
         raise ReportContractError("보고서 텍스트가 올바르지 않습니다")
+    substantive = _CITATION.sub("", value)
+    if not any(character.isalnum() or unicodedata.category(character).startswith("S") for character in substantive):
+        raise ReportContractError("보고서 텍스트가 비어 있습니다")
+    _validate_unicode(value)
+
+
+def _validate_unicode(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ReportContractError("보고서 텍스트의 유니코드가 올바르지 않습니다") from error
+
+
+def _evidence_window_end(text: str, start: int, upper_bound: int) -> int:
+    depth = 0
+    for index in range(start, upper_bound):
+        character = text[index]
+        if character == "[":
+            depth += 1
+        elif character == "]" and depth > 0:
+            depth -= 1
+        elif depth == 0 and character in ";.!?。！？\n":
+            trailing = _LEADING_FINAL_CITATION.match(text[index + 1 : upper_bound])
+            return index + 1 + (trailing.end() if trailing else 0)
+    return upper_bound
+
+
+def _validate_text_quantitative_evidence(
+    text: str,
+    source_numbers: set[int],
+    *,
+    strict_numeric: bool,
+) -> None:
+    masked = _CITATION.sub(lambda match: " " * len(match.group(0)), text)
+    if strict_numeric:
+        if not any(character.isdecimal() for character in masked):
+            return
+        cited = {
+            int(number.strip())
+            for citation in _CITATION.finditer(text)
+            for number in citation.group(1).split(",")
+        }
+        if not cited or not cited.issubset(source_numbers):
+            raise ReportContractError("수치 항목의 출처를 확인할 수 없습니다")
+        return
+    matches = list(_QUANTITATIVE.finditer(masked))
+    for index, match in enumerate(matches):
+        upper_bound = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        end = _evidence_window_end(text, match.end(), upper_bound)
+        window = text[match.end() : end]
+        cited = {
+            int(number.strip())
+            for citation in _CITATION.finditer(window)
+            for number in citation.group(1).split(",")
+        }
+        if not cited or not cited.issubset(source_numbers):
+            raise ReportContractError("수치 항목의 출처를 확인할 수 없습니다")
+
+
+def _validate_quantitative_evidence(value: dict[str, Any], source_numbers: set[int]) -> None:
+    report_format = value["format"]
+    for section_name, items in value["sections"].items():
+        for item in items:
+            if report_format == "A" and section_name == "key_metrics":
+                _validate_text_quantitative_evidence(item["label"], source_numbers, strict_numeric=False)
+                _validate_text_quantitative_evidence(item["value"], source_numbers, strict_numeric=True)
+            else:
+                _validate_text_quantitative_evidence(item["text"], source_numbers, strict_numeric=False)
 
 
 def _report_text(value: dict[str, Any]):  # type: ignore[no-untyped-def]

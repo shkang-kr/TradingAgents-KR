@@ -1,6 +1,8 @@
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
+import copy
 import io
 import json
 import time
@@ -14,6 +16,11 @@ from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError, validate_event_envelope
 from tradingagents_web.instance_lock import InstanceAlreadyRunning
 from tradingagents_web.private_file import write_private_json
+from tradingagents_web.report_contract import (
+    ReportContractError,
+    validate_structured_report,
+)
+from tradingagents_web.research import Research, ResearchManager, StreamItem
 
 HEADERS = {"Origin": ORIGIN, REQUEST_HEADER: "1"}
 
@@ -82,6 +89,7 @@ def start(
 
 def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypatch, tmp_path: Path) -> None:
     engine = FixtureEngine()
+    engine.report_dates = ["2026-01-02", "2026-01-03"]
     with configured_client(monkeypatch, tmp_path, engine) as client:
         client.get("/")
         research_id = start(client)
@@ -142,7 +150,10 @@ def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypa
         wait_for_state(client, research_id, "ready_for_followup")
         pdf = client.get(f"/api/research/{research_id}/pdf")
         assert pdf.status_code == 200
+        assert "tradingagents-report-20260103-" in pdf.headers["content-disposition"]
         pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf.content)).pages)
+        assert "작성일 2026-01-03" in pdf_text
+        assert "작성일 2026-01-02" not in pdf_text
         assert "핵심 위험을 다시 설명해 줘" in pdf_text
         assert "위험 요인을 먼저 검토해 줘" not in pdf_text
         expected_sections = [
@@ -186,6 +197,15 @@ def test_reconnect_buffer_busy_rejection_and_cancel(monkeypatch, tmp_path: Path)
             json={"question": "중지 대기"},
             headers=HEADERS,
         )
+        research = client.app.state.research_manager.researches[research_id]
+        for index in range(501):
+            research.events.append(
+                StreamItem(research.next_event_id, {"event": {"type": "model.text.delta", "text": str(index)}})
+            )
+            research.next_event_id += 1
+        replay = stream_payloads(client, research_id, after=1)
+        assert replay[0] == {"type": "web.state", "state": "running", "phase": "plan"}
+        assert research.report is None
         response = client.post(
             f"/api/research/{research_id}/follow-up",
             json={"question": "동시에 실행"},
@@ -211,6 +231,65 @@ def test_bridge_errors_are_sanitized_and_resource_reads_need_cookie(monkeypatch,
         isolated = TestClient(client.app, base_url=ORIGIN)
         response = isolated.get(f"/api/research/{research_id}")
         assert response.status_code == 403
+
+
+def test_malformed_report_discriminator_ends_turn_and_keeps_pdf_disabled(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.invalid_report_format = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client, analysis_type="report")
+        wait_for_state(client, research_id, "awaiting_approval")
+        response = client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        assert response.status_code == 202
+        wait_for_state(client, research_id, "error")
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.report is None
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        events = stream_payloads(client, research_id)
+        errors = [event for event in events if event.get("type") == "web.error"]
+        assert errors == [{"type": "web.error", "message": "분석 엔진 요청을 완료하지 못했습니다."}]
+
+
+def test_approval_without_structured_completion_ends_in_error(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.omit_approval_completion = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client, analysis_type="report")
+        wait_for_state(client, research_id, "awaiting_approval")
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "error")
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.report is None
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        events = stream_payloads(client, research_id)
+        assert any(event.get("type") == "web.error" for event in events)
+        assert not any(event.get("state") == "ready_for_followup" for event in events)
+
+
+def test_progress_events_replace_lone_surrogates_and_replay_valid_unicode(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.tool_summary = "완료 😀 \ud83d"
+    engine.tool_args = {"\ud83d": "😀"}
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "ready_for_followup")
+        events = stream_payloads(client, research_id)
+        summaries = [
+            item["event"]["summary"]
+            for item in events
+            if item.get("event", {}).get("type") == "tool.completed"
+        ]
+        assert summaries == ["완료 😀 �"]
+        calls = [item["event"] for item in events if item.get("event", {}).get("type") == "tool.called"]
+        assert calls[0]["args"] == {"�": "😀"}
+        assert any(item.get("event", {}).get("report") for item in events)
+        replay = stream_payloads(client, research_id, after=0)
+        assert any(item.get("event", {}).get("summary") == "완료 😀 �" for item in replay)
 
 
 def test_verified_model_and_closed_analysis_type_are_enforced(monkeypatch, tmp_path: Path) -> None:
@@ -253,6 +332,36 @@ def test_verified_model_and_closed_analysis_type_are_enforced(monkeypatch, tmp_p
         assert research.report["metadata"]["verified_model"] == "openai.gpt-5"
 
 
+def test_stream_restores_state_after_each_replay_overrun() -> None:
+    async def scenario() -> tuple[str, str]:
+        manager = ResearchManager(FixtureEngine())
+        research = Research(
+            id="replay",
+            owner="owner",
+            question="후속 계획",
+            model={"model": "openai.gpt-5"},
+            analysis_type="comprehensive",
+            state="running",
+            phase="plan",
+        )
+        for index in range(501):
+            await research.publish({"event": {"type": "model.text.delta", "text": str(index)}})
+        stream = manager.stream(research, after=0)
+        assert await anext(stream) == "retry: 1500\n\n"
+        first_snapshot = await anext(stream)
+        for index in range(501, 1002):
+            await research.publish({"event": {"type": "model.text.delta", "text": str(index)}})
+        second_snapshot = await anext(stream)
+        await stream.aclose()
+        return first_snapshot, second_snapshot
+
+    first, second = asyncio.run(scenario())
+    assert '"type":"web.state","state":"running","phase":"plan"' in first
+    assert '"type":"web.state","state":"running","phase":"plan"' in second
+    assert first.startswith("id: 501\n")
+    assert second.startswith("id: 1002\n")
+
+
 def test_inactive_research_retention_is_bounded(monkeypatch, tmp_path: Path) -> None:
     engine = FixtureEngine()
     with configured_client(monkeypatch, tmp_path, engine) as client:
@@ -293,6 +402,110 @@ def test_duplicate_start_does_not_purge_running_instance_sessions(monkeypatch, t
         assert replacement_engine.purge_count == 1
 
 
+def test_report_contract_rejects_ambiguous_sources_dates_and_citation_grammar() -> None:
+    source = {"n": 1, "id": "e1", "tool": "market_data", "label": "NVDA", "source": "fixture"}
+    report = structured_report_fixture("report", "openai.gpt-5")
+
+    duplicate_number = {**source, "id": "e2"}
+    duplicate_id = {**source, "n": 2}
+    for sources in ([source, duplicate_number], [source, duplicate_id]):
+        with pytest.raises(ReportContractError):
+            validate_structured_report(report, sources=sources, analysis_type="report")
+
+    for invalid_date in ("2026-W01-5", "20260102"):
+        invalid = copy.deepcopy(report)
+        invalid["metadata"]["report_date"] = invalid_date
+        with pytest.raises(ReportContractError):
+            validate_structured_report(invalid, sources=[source], analysis_type="report")
+
+    for invalid_text in (
+        "전각 인용 [２]",
+        "혼합 인용 [1, e2]",
+        "제로폭 인용 [1,\uFEFF2]",
+        "NBSP 인용 [1,\u00A099]",
+        "NBSP 근거 [1,\u00A0e99]",
+        "제어 공백 [1,\u001C2]",
+        "슬래시 근거 [e1/e99]",
+        "가운데점 근거 [e1·e99]",
+        "중첩 근거 [예[e99]]",
+        "미완성 근거 [e1] 회복 [e99",
+        "미완성 번호 [99",
+        "슬래시 번호 [1/99]",
+        "범위 번호 [1–99]",
+        "하이픈 번호 [1-99]",
+        "물결 번호 [1~99]",
+        "마침표 미완성 [99.",
+        "[1]",
+        "[1].",
+    ):
+        invalid = copy.deepcopy(report)
+        invalid["sections"]["investment_thesis"][0]["text"] = invalid_text
+        with pytest.raises(ReportContractError):
+            validate_structured_report(invalid, sources=[source], analysis_type="report")
+
+    unsupported = copy.deepcopy(report)
+    unsupported["sections"] = {
+        "key_metrics": [
+            {"label": "영업이익 800% 증가", "value": "증가세", "unavailable": False},
+            {"label": "현금/부채", "value": "6.9×", "unavailable": False},
+            {"label": "P/E", "value": "24.5", "unavailable": False},
+        ],
+        "investment_thesis": [{"text": "영업이익이 900% 늘었다", "unavailable": False}],
+        "upside_factors": [{"text": "상승 전망", "unavailable": False}],
+        "key_risks": [{"text": "위험 전망", "unavailable": False}],
+    }
+    with pytest.raises(ReportContractError, match="수치 항목"):
+        validate_structured_report(unsupported, sources=[], analysis_type="report")
+
+    supported = copy.deepcopy(unsupported)
+    supported["sections"]["key_metrics"] = [
+        {"label": "주당순이익", "value": "500원/주 [1]", "unavailable": False},
+        {"label": "1개월 수익률", "value": "−17.0% [1]", "unavailable": False},
+        {"label": "분기 실적", "value": "2025년 4분기 12.5% [1]", "unavailable": False},
+    ]
+    supported["sections"]["investment_thesis"] = [
+        {"text": "매출은 12.5% 늘었다. [1]", "unavailable": False},
+        {"text": "연결 매출은 3조 2,000억 원 [1]이다.", "unavailable": False},
+    ]
+    assert validate_structured_report(supported, sources=[source], analysis_type="report") == supported
+
+    for unsupported_claim in (
+        "영업이익은 900퍼센트 늘었다. 회사는 신임 이사를 임명했다 [1].",
+        "시스템은 256큐비트를 제공한다. 회사는 신임 이사를 임명했다 [1].",
+        "현금 배수는 6.9x다. 회사는 신임 이사를 임명했다 [1].",
+        "매출은 12.5% [1]이고 영업이익은 7.2%다.",
+    ):
+        invalid_claim = copy.deepcopy(supported)
+        invalid_claim["sections"]["investment_thesis"] = [
+            {"text": unsupported_claim, "unavailable": False}
+        ]
+        with pytest.raises(ReportContractError, match="수치 항목"):
+            validate_structured_report(invalid_claim, sources=[source], analysis_type="report")
+
+    comprehensive = structured_report_fixture("comprehensive", "openai.gpt-5")
+    comprehensive["sections"]["executive_summary"] = [
+        {"text": "연결 매출은 3조 2,000억 원 [1]이다.", "unavailable": False},
+        {"text": "매출은 12.5% 늘었다. [1]", "unavailable": False},
+    ]
+    assert validate_structured_report(
+        comprehensive, sources=[source], analysis_type="comprehensive"
+    ) == comprehensive
+    comprehensive["sections"]["executive_summary"] = [
+        {"text": "컴퓨터는 256큐비트다. 계약은 갱신됐다 [1].", "unavailable": False}
+    ]
+    with pytest.raises(ReportContractError, match="수치 항목"):
+        validate_structured_report(comprehensive, sources=[source], analysis_type="comprehensive")
+
+    invalid_unicode = copy.deepcopy(report)
+    invalid_unicode["sections"]["investment_thesis"][0]["text"] = "깨짐 \ud800"
+    with pytest.raises(ReportContractError):
+        validate_structured_report(invalid_unicode, sources=[source], analysis_type="report")
+
+    prose = copy.deepcopy(report)
+    prose["sections"]["investment_thesis"][0]["text"] = "[Scope3] [FY2024, FY2025] 매출 [1]"
+    assert validate_structured_report(prose, sources=[source], analysis_type="report") == prose
+
+
 def test_event_envelope_validation_rejects_malformed_known_events() -> None:
     valid = {
         "v": 1,
@@ -331,5 +544,8 @@ def test_event_envelope_validation_rejects_malformed_known_events() -> None:
     }
     assert validate_event_envelope(completion) is completion
     completion["event"]["report"]["format"] = "B"
+    with pytest.raises(BridgeError):
+        validate_event_envelope(completion)
+    completion["event"]["report"]["format"] = []
     with pytest.raises(BridgeError):
         validate_event_envelope(completion)

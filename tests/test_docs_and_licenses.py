@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
+
+from tradingagents_web.report_contract import validate_structured_report
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,11 +28,15 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     assert "Nanum Gothic" in notice
     expected_modified = {
         "engine/vendor/tradingagents/src/agents/prompts.ts",
+        "engine/vendor/tradingagents/src/cli/transcript-state.ts",
+        "engine/vendor/tradingagents/src/contracts/citations.ts",
         "engine/vendor/tradingagents/src/config/credentials.ts",
         "engine/vendor/tradingagents/src/config/settings.ts",
+        "engine/vendor/tradingagents/src/engine/engine.ts",
         "engine/vendor/tradingagents/src/engine/factory.ts",
         "engine/vendor/tradingagents/src/models/openai-compatible.ts",
         "engine/vendor/tradingagents/src/models/providers.ts",
+        "engine/vendor/tradingagents/src/tools/evidence-store.ts",
     }
     listed_modified = {
         line.removeprefix("- ")
@@ -89,6 +96,10 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "향후 지원 계획",
         "리포트 만들기",
         "종합 분석",
+        "형식 A",
+        "형식 C",
+        "확인할 수 없습니다.",
+        "구조화 보고서 계약 v1",
         "최근 20개",
         "sessions",
         "비정상 종료로 남은 세션",
@@ -98,6 +109,69 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         assert phrase in readme
     assert "Python **3.11**" in readme
     assert "Python **3.11, 3.12, 3.13**" not in readme
+
+
+def test_report_contract_v1_documents_exact_formats_fields_and_provenance() -> None:
+    contract = (ROOT / "docs" / "report-contract-v1.md").read_text()
+    required = (
+        "schema_version: 1",
+        "`report` | 리포트 만들기 | 형식 A",
+        "`comprehensive` | 종합 분석 | 형식 C",
+        "형식 B는 지원하지 않습니다",
+        "`company`",
+        "`ticker`",
+        "`report_date`",
+        "`verified_model`",
+        "`null` 또는 빈 문자열",
+        "확인할 수 없습니다.",
+        "`[e1]`",
+        "`[1]`",
+        "source provenance",
+        "`turn.completed`",
+        "`usage`",
+        "`durationMs`",
+        "생략은 빈 배열과 같습니다",
+        "`textContent`",
+        "HTML 이스케이프",
+        "후속 질문을 시작하면",
+    )
+    for phrase in required:
+        assert phrase in contract
+
+    format_a = [
+        "`key_metrics`",
+        "`investment_thesis`",
+        "`upside_factors`",
+        "`key_risks`",
+    ]
+    format_c = [
+        "`executive_summary`",
+        "`company_business_model`",
+        "`industry_competition`",
+        "`results_financial_condition`",
+        "`valuation`",
+        "`price_technical_analysis`",
+        "`catalysts_and_risks`",
+        "`monitoring_indicators`",
+    ]
+    a_text = contract[contract.index("## 형식 A"):contract.index("## 형식 C")]
+    c_text = contract[contract.index("## 형식 C"):contract.index("## 확인 불가 값")]
+    assert [a_text.index(field) for field in format_a] == sorted(a_text.index(field) for field in format_a)
+    assert [c_text.index(field) for field in format_c] == sorted(c_text.index(field) for field in format_c)
+    assert "`sources`는 `report.sections`의 필드가 아닙니다" in a_text
+    assert "이벤트 최상위의 `sources`" in c_text
+
+    match = re.search(r"```json\n(.*?)\n```", contract, re.DOTALL)
+    assert match is not None
+    envelope = json.loads(match.group(1))
+    event = envelope["event"]
+    validated = validate_structured_report(
+        event["report"],
+        sources=event["sources"],
+        analysis_type="report",
+        verified_model="openai.gpt-5",
+    )
+    assert validated["format"] == "A"
 
 
 def test_publishable_text_has_no_machine_specific_path() -> None:

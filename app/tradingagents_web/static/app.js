@@ -4,7 +4,8 @@
 
 const state = {
   researchId: null, source: null, phase: null, analysisType: "comprehensive", sources: [], report: null,
-  toolLabels: new Map(), turnActive: false
+  toolLabels: new Map(), turnActive: false, followupEditVersion: 0, followupSubmission: 0,
+  reportVersion: 0
 };
 const CANCEL_TIMEOUT_MS = 10000;
 const UNAVAILABLE_TEXT = "확인할 수 없습니다.";
@@ -93,10 +94,13 @@ function show(element, visible = true) {
 }
 
 function displayValue(value) {
-  return typeof value === "string" && value.trim() ? value.trim() : UNAVAILABLE_TEXT;
+  if (typeof value !== "string") return UNAVAILABLE_TEXT;
+  const trimmed = value.replace(/^[\s\u0085\u001C-\u001F]+|[\s\u0085\u001C-\u001F]+$/gu, "");
+  return trimmed || UNAVAILABLE_TEXT;
 }
 
 function resetReportTemplate() {
+  state.reportVersion += 1;
   state.report = null;
   state.sources = [];
   elements.reportBody.classList.remove("template-a", "template-c");
@@ -235,7 +239,7 @@ function handleEvent(payload) {
       addProgress(noticeLabel(event), event.level !== "error");
       break;
     case "turn.completed":
-      if (state.phase === "approve") renderReport(event.report, event.sources || []);
+      if (event.report && typeof event.report === "object") renderReport(event.report, event.sources || []);
       break;
     case "turn.failed":
       showError(event.error && event.error.message ? event.error.message : "분석을 완료하지 못했습니다.");
@@ -254,37 +258,69 @@ function handleWebState(payload) {
     setControlsDisabled(true);
     if (payload.phase === "approve") {
       stage("run");
+      elements.progressList.replaceChildren();
+      state.toolLabels.clear();
+      resetReportTemplate();
+      show(elements.reportPanel, false);
       show(elements.planPanel, false);
       show(elements.progressPanel, true);
       setText(elements.kicker, "AGENT RESEARCH");
+      setText(elements.status, "분석 중");
       setText(elements.title, "승인한 계획을 실행하고 있습니다");
     } else {
       stage("plan");
+      elements.planList.replaceChildren();
+      elements.progressList.replaceChildren();
+      state.toolLabels.clear();
+      resetReportTemplate();
+      show(elements.reportPanel, false);
+      show(elements.progressPanel, false);
       show(elements.planPanel, true);
       setText(elements.kicker, "PLAN MODE");
+      setText(elements.status, "계획 작성 중");
       setText(elements.title, payload.phase === "revise" ? "조사 계획을 수정하고 있습니다" : "조사 범위를 설계하고 있습니다");
     }
     return;
   }
   state.turnActive = false;
   show(elements.cancel, false);
-  setControlsDisabled(false);
   if (payload.state === "awaiting_approval") {
+    stage("plan");
+    elements.progressList.replaceChildren();
+    state.toolLabels.clear();
+    resetReportTemplate();
+    show(elements.planPanel, true);
+    show(elements.progressPanel, false);
+    show(elements.reportPanel, false);
+    if (Array.isArray(payload.plan)) renderPlan(payload.plan.map((text) => ({text})));
+    setPlanControls(true);
     setText(elements.status, "승인 대기");
+    setText(elements.kicker, "PLAN MODE");
     setText(elements.title, "조사 범위를 확인해 주세요");
     elements.revision.focus();
   } else if (payload.state === "ready_for_followup") {
+    if (payload.report && typeof payload.report === "object") renderReport(payload.report, payload.sources || []);
     stage("report");
+    setPlanControls(false);
     setText(elements.status, "분석 완료");
     setText(elements.kicker, "RESEARCH COMPLETE");
     setText(elements.title, "리서치 보고서가 완성되었습니다");
+    show(elements.planPanel, false);
     show(elements.progressPanel, false);
     show(elements.reportPanel, true);
     byId("report-title").focus();
-  } else if (payload.state === "cancelled") {
-    setText(elements.status, "중지됨");
-  } else if (payload.state === "error") {
-    setText(elements.status, "오류");
+  } else if (payload.state === "cancelled" || payload.state === "error") {
+    elements.progressList.replaceChildren();
+    state.toolLabels.clear();
+    resetReportTemplate();
+    show(elements.planPanel, false);
+    show(elements.progressPanel, false);
+    show(elements.reportPanel, false);
+    setControlsDisabled(true);
+    stage(payload.phase === "approve" ? "run" : "plan");
+    setText(elements.kicker, payload.state === "cancelled" ? "ANALYSIS STOPPED" : "ANALYSIS ERROR");
+    setText(elements.title, payload.state === "cancelled" ? "분석이 중지되었습니다" : "분석을 완료하지 못했습니다");
+    setText(elements.status, payload.state === "cancelled" ? "중지됨" : "오류");
   }
 }
 
@@ -356,6 +392,7 @@ function sourceText(source) {
     : "[출처 번호 확인할 수 없습니다.]";
   const fields = [
     ["자료", source && source.label],
+    ["대상", source && source.subject],
     ["도구", source && source.tool],
     ["원문", source && source.source],
     ["기준일", source && source.asOf]
@@ -397,6 +434,14 @@ function renderReport(report, sources) {
     elements.sourceList.append(item);
   }
   elements.pdf.disabled = state.report === null;
+}
+
+function setPlanControls(awaitingApproval) {
+  elements.approve.disabled = !awaitingApproval;
+  elements.revision.disabled = !awaitingApproval;
+  elements.revisionForm.querySelector("button[type='submit']").disabled = !awaitingApproval;
+  elements.followup.disabled = awaitingApproval;
+  elements.followupForm.querySelector("button").disabled = awaitingApproval;
 }
 
 function setControlsDisabled(disabled) {
@@ -495,20 +540,41 @@ elements.approve.addEventListener("click", async () => {
   catch (error) { showError(error.message); }
 });
 
+elements.followup.addEventListener("input", () => { state.followupEditVersion += 1; });
+
 elements.followupForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const question = elements.followup.value.trim();
+  const rawQuestion = elements.followup.value;
+  const question = rawQuestion.trim();
+  const editVersion = state.followupEditVersion;
+  const submission = ++state.followupSubmission;
+  const reportVersion = state.reportVersion;
   if (!state.researchId || !question) return;
   try {
     await api(`/api/research/${encodeURIComponent(state.researchId)}/follow-up`, {
       method: "POST", body: JSON.stringify({question})
     });
-    elements.followup.value = "";
-    elements.progressList.replaceChildren();
-    state.toolLabels.clear();
-    resetReportTemplate();
-    show(elements.reportPanel, false);
-    show(elements.planPanel, true);
+    if (state.reportVersion === reportVersion && state.report !== null) {
+      state.turnActive = true;
+      elements.planList.replaceChildren();
+      elements.progressList.replaceChildren();
+      state.toolLabels.clear();
+      resetReportTemplate();
+      show(elements.reportPanel, false);
+      show(elements.progressPanel, false);
+      show(elements.planPanel, true);
+      show(elements.cancel, true);
+      setControlsDisabled(true);
+      stage("plan");
+      setText(elements.status, "계획 작성 중");
+      setText(elements.kicker, "PLAN MODE");
+      setText(elements.title, "조사 범위를 설계하고 있습니다");
+    }
+    if (
+      state.followupSubmission === submission &&
+      state.followupEditVersion === editVersion &&
+      elements.followup.value === rawQuestion
+    ) elements.followup.value = "";
   } catch (error) { showError(error.message); }
 });
 

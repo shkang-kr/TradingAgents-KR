@@ -3,7 +3,7 @@
 /** Versioned structured reports shared by the JSONL bridge and deterministic renderers. */
 
 import { z } from "zod";
-import { numberCitations, type Source } from "../vendor/tradingagents/src/contracts/citations.js";
+import { citedIds, numberCitations, type Source } from "../vendor/tradingagents/src/contracts/citations.js";
 
 export const REPORT_SCHEMA_VERSION = 1 as const;
 export const UNAVAILABLE_TEXT = "확인할 수 없습니다.";
@@ -105,15 +105,116 @@ function expectedFormat(analysisType: AnalysisType): ReportFormat {
   return analysisType === "report" ? "A" : "C";
 }
 
-function optionalMetadata(value: string | null): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
+export function safeUnicodeText(value: string): string {
+  return [...value].map((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint >= 0xD800 && codePoint <= 0xDFFF ? "\uFFFD" : character;
+  }).join("");
 }
 
-function normalizedText(value: string | null, sources: readonly Source[]): ReportBlock {
-  const trimmed = value?.trim();
-  if (!trimmed) return { text: UNAVAILABLE_TEXT, unavailable: true };
-  return { text: numberCitations(trimmed, sources), unavailable: false };
+function displayTrim(value: string | null): string | undefined {
+  return value === null
+    ? undefined
+    : safeUnicodeText(value).replace(/^[\s\u0085\u001C-\u001F]+|[\s\u0085\u001C-\u001F]+$/gu, "");
+}
+
+function hasResolvedEvidence(value: string, sources: readonly Source[]): boolean | null {
+  const sourceIds = sources.map((source) => source.id);
+  const referenced = citedIds(value, sourceIds);
+  if (!referenced.length) return null;
+  const known = new Set(sourceIds);
+  return referenced.every((id) => known.has(id));
+}
+
+const MEASURED_QUANTITATIVE = /(?:\p{Nd}[\p{Nd},.]*\s*(?:조|억)(?:\s*\p{Nd}[\p{Nd},.]*\s*(?:조|억))*\s*원?|\p{Nd}[\p{Nd},.]*\s*(?:%|퍼센트|×|[xX]|달러|원|배|bps|큐비트)|[$€₩]\s*\p{Nd})/giu;
+
+function maskedCitationText(value: string): string {
+  return value
+    .replace(RAW_EVIDENCE_GROUP, (match) => " ".repeat(match.length))
+    .replace(MODEL_NUMBERED_CITATION, (match) => " ".repeat(match.length));
+}
+
+function evidenceWindowEnd(value: string, start: number, upperBound: number): number {
+  let depth = 0;
+  for (let index = start; index < upperBound; index += 1) {
+    const character = value[index];
+    if (character === "[") depth += 1;
+    else if (character === "]" && depth > 0) depth -= 1;
+    else if (depth === 0 && character && /[;.!?。！？\n]/u.test(character)) {
+      const after = value.slice(index + 1, upperBound);
+      const trailing = after.match(new RegExp(
+        `^[\\s\\u0085\\u001C-\\u001F]*(${RAW_EVIDENCE_GROUP.source})`,
+        "iu",
+      ));
+      return trailing ? index + 1 + trailing[0].length : index + 1;
+    }
+  }
+  return upperBound;
+}
+
+function hasUnsupportedQuantitativeClaim(
+  value: string,
+  sources: readonly Source[],
+  strictNumeric = false,
+): boolean {
+  const masked = maskedCitationText(value);
+  if (strictNumeric) {
+    return /\p{Nd}/u.test(masked) && hasResolvedEvidence(value, sources) !== true;
+  }
+  const matches = [...masked.matchAll(MEASURED_QUANTITATIVE)];
+  return matches.some((match, index) => {
+    const start = (match.index ?? 0) + match[0].length;
+    const upperBound = matches[index + 1]?.index ?? value.length;
+    const end = evidenceWindowEnd(value, start, upperBound);
+    return hasResolvedEvidence(value.slice(start, end), sources) !== true;
+  });
+}
+
+function normalizedModelText(
+  value: string | null,
+  sources: readonly Source[],
+  requireQuantitativeEvidence = false,
+  strictNumericEvidence = false,
+): string | null {
+  const trimmed = displayTrim(value);
+  if (!trimmed) return null;
+  if (hasUnfinishedEvidenceGroup(trimmed)) return null;
+  if (
+    requireQuantitativeEvidence &&
+    hasUnsupportedQuantitativeClaim(trimmed, sources, strictNumericEvidence)
+  ) return null;
+  if (/\[[^\]]*\[/u.test(trimmed)) return null;
+  const evidenceResolved = hasResolvedEvidence(trimmed, sources);
+  const hadModelNumber = MODEL_NUMBERED_CITATION_PRESENT.test(trimmed);
+  if (evidenceResolved === false || hadModelNumber) return null;
+  const withoutModelNumbers = displayTrim(trimmed.replace(MODEL_NUMBERED_CITATION, ""));
+  if (!withoutModelNumbers) return null;
+  const normalized = displayTrim(numberCitations(withoutModelNumbers, sources));
+  if (!normalized || !citationGrammarIsValid(normalized)) return null;
+  const substantive = displayTrim(normalized.replace(NUMBERED_CITATION, ""));
+  return substantive && SUBSTANTIVE_TEXT.test(substantive) ? normalized : null;
+}
+
+function optionalMetadata(value: string | null, sources: readonly Source[]): string | null {
+  return normalizedModelText(value, sources);
+}
+
+function normalizedText(
+  value: string | null,
+  sources: readonly Source[],
+  requireQuantitativeEvidence = false,
+  strictNumericEvidence = false,
+): ReportBlock {
+  const normalized = normalizedModelText(
+    value,
+    sources,
+    requireQuantitativeEvidence,
+    strictNumericEvidence,
+  );
+  if (!normalized) {
+    return { text: UNAVAILABLE_TEXT, unavailable: true };
+  }
+  return { text: normalized, unavailable: false };
 }
 
 function normalizedBlocks(
@@ -121,7 +222,7 @@ function normalizedBlocks(
   sources: readonly Source[],
 ): ReportBlock[] {
   if (!values.length) return [{ text: UNAVAILABLE_TEXT, unavailable: true }];
-  return values.map((value) => normalizedText(value.text, sources));
+  return values.map((value) => normalizedText(value.text, sources, true));
 }
 
 function normalizedMetrics(
@@ -132,8 +233,8 @@ function normalizedMetrics(
     return [{ label: UNAVAILABLE_TEXT, value: UNAVAILABLE_TEXT, unavailable: true }];
   }
   return values.map((metric) => {
-    const label = normalizedText(metric.label, sources);
-    const value = normalizedText(metric.value, sources);
+    const label = normalizedText(metric.label, sources, true);
+    const value = normalizedText(metric.value, sources, true, true);
     return {
       label: label.text,
       value: value.text,
@@ -145,13 +246,90 @@ function normalizedMetrics(
 function metadata(
   input: { company: string | null; ticker: string | null },
   injected: InjectedReportMetadata,
+  sources: readonly Source[],
 ): ReportMetadata {
   return {
-    company: optionalMetadata(input.company),
-    ticker: optionalMetadata(input.ticker),
+    company: optionalMetadata(input.company, sources),
+    ticker: optionalMetadata(input.ticker, sources),
     report_date: injected.reportDate,
-    verified_model: injected.verifiedModel,
+    verified_model: safeUnicodeText(injected.verifiedModel),
   };
+}
+
+const NUMBERED_CITATION = /\[([0-9]+(?:,[ \t\r\n]*[0-9]+)*)\]/g;
+const MODEL_NUMBERED_CITATION = /\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\]/g;
+const MODEL_NUMBERED_CITATION_PRESENT = /\[[0-9]+(?:,[ \t\r\n]*[0-9]+)*\]/;
+const RAW_EVIDENCE_GROUP = /\[\s*e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?(?:\s*[,;]\s*e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?)*\s*\]/giu;
+const SUBSTANTIVE_TEXT = /[\p{L}\p{N}\p{S}]/u;
+const BRACKET_CONTENT = /\[([^\]]*)\]/gu;
+const VALID_CITATION_CONTENT = /^[0-9]+(?:,[ \t\r\n]*[0-9]+)*$/;
+const NUMERIC_CITATION_SHAPE = /^[\p{Nd},.;/·~〜～\-\u2013\u2014\p{White_Space}\uFEFF\u001C-\u001F]+$/u;
+const DECIMAL = /\p{Nd}/u;
+const EVIDENCE_HINT = /(?:^|[^\p{L}\p{Nd}_])[eE]\p{Nd}+(?=$|[^\p{L}\p{Nd}_])/u;
+
+function citationContentLooksLike(content: string): boolean {
+  return EVIDENCE_HINT.test(content) ||
+    (NUMERIC_CITATION_SHAPE.test(content) && DECIMAL.test(content));
+}
+
+function hasUnfinishedEvidenceGroup(text: string): boolean {
+  const open = text.lastIndexOf("[");
+  return open > text.lastIndexOf("]") && citationContentLooksLike(text.slice(open + 1));
+}
+
+function citationGrammarIsValid(text: string): boolean {
+  for (const match of text.matchAll(BRACKET_CONTENT)) {
+    const content = match[1] ?? "";
+    const citationLike = citationContentLooksLike(content);
+    if (citationLike && !VALID_CITATION_CONTENT.test(content)) return false;
+  }
+  return true;
+}
+
+function reportText(report: StructuredReport): string[] {
+  const values = [
+    report.metadata.company,
+    report.metadata.ticker,
+    report.metadata.verified_model,
+  ].filter((value): value is string => value !== null);
+  for (const items of Object.values(report.sections)) {
+    for (const item of items) {
+      if ("label" in item) values.push(item.label, item.value);
+      else values.push(item.text);
+    }
+  }
+  return values;
+}
+
+export function citedSourceNumbers(report: StructuredReport): Set<number> {
+  const numbers = new Set<number>();
+  for (const text of reportText(report)) {
+    for (const match of text.matchAll(NUMBERED_CITATION)) {
+      for (const number of (match[1] ?? "").split(",")) numbers.add(Number(number.trim()));
+    }
+  }
+  return numbers;
+}
+
+function finalReportIsValid(report: StructuredReport, sources: readonly Source[]): boolean {
+  const sourceNumbers = new Set(sources.map((source) => source.n));
+  const sourceIds = new Set(sources.map((source) => source.id));
+  if (sourceNumbers.size !== sources.length || sourceIds.size !== sources.length) return false;
+  for (const text of reportText(report)) {
+    if (!displayTrim(text) || !citationGrammarIsValid(text)) return false;
+    for (const match of text.matchAll(NUMBERED_CITATION)) {
+      const numbers = (match[1] ?? "").split(",").map((number) => Number(number.trim()));
+      if (numbers.some((number) => !sourceNumbers.has(number))) return false;
+    }
+  }
+  for (const items of Object.values(report.sections)) {
+    for (const item of items) {
+      if ("label" in item) {
+        if (item.unavailable && item.label !== UNAVAILABLE_TEXT && item.value !== UNAVAILABLE_TEXT) return false;
+      } else if (item.unavailable && item.text !== UNAVAILABLE_TEXT) return false;
+    }
+  }
+  return true;
 }
 
 export function fallbackReport(
@@ -165,7 +343,7 @@ export function fallbackReport(
       company: null,
       ticker: null,
       report_date: injected.reportDate,
-      verified_model: injected.verifiedModel,
+      verified_model: safeUnicodeText(injected.verifiedModel),
     },
   } as const;
   if (analysisType === "report") {
@@ -215,10 +393,11 @@ export function normalizeModelReport(
   const input = parsed.data;
   const base = {
     schema_version: REPORT_SCHEMA_VERSION,
-    metadata: metadata(input.metadata, injected),
+    metadata: metadata(input.metadata, injected, sources),
   } as const;
+  let report: StructuredReport;
   if (input.format === "A") {
-    return {
+    report = {
       ...base,
       format: "A",
       sections: {
@@ -228,21 +407,23 @@ export function normalizeModelReport(
         key_risks: normalizedBlocks(input.sections.key_risks, sources),
       },
     };
+  } else {
+    report = {
+      ...base,
+      format: "C",
+      sections: {
+        executive_summary: normalizedBlocks(input.sections.executive_summary, sources),
+        company_business_model: normalizedBlocks(input.sections.company_business_model, sources),
+        industry_competition: normalizedBlocks(input.sections.industry_competition, sources),
+        results_financial_condition: normalizedBlocks(input.sections.results_financial_condition, sources),
+        valuation: normalizedBlocks(input.sections.valuation, sources),
+        price_technical_analysis: normalizedBlocks(input.sections.price_technical_analysis, sources),
+        catalysts_and_risks: normalizedBlocks(input.sections.catalysts_and_risks, sources),
+        monitoring_indicators: normalizedBlocks(input.sections.monitoring_indicators, sources),
+      },
+    };
   }
-  return {
-    ...base,
-    format: "C",
-    sections: {
-      executive_summary: normalizedBlocks(input.sections.executive_summary, sources),
-      company_business_model: normalizedBlocks(input.sections.company_business_model, sources),
-      industry_competition: normalizedBlocks(input.sections.industry_competition, sources),
-      results_financial_condition: normalizedBlocks(input.sections.results_financial_condition, sources),
-      valuation: normalizedBlocks(input.sections.valuation, sources),
-      price_technical_analysis: normalizedBlocks(input.sections.price_technical_analysis, sources),
-      catalysts_and_risks: normalizedBlocks(input.sections.catalysts_and_risks, sources),
-      monitoring_indicators: normalizedBlocks(input.sections.monitoring_indicators, sources),
-    },
-  };
+  return finalReportIsValid(report, sources) ? report : fallbackReport(analysisType, injected);
 }
 
 const SECTION_LABELS: Record<string, string> = {
@@ -281,50 +462,106 @@ export function reportPlainText(report: StructuredReport): string {
   return lines.join("\n");
 }
 
-export const DETERMINISTIC_SOURCE: Source = {
-  n: 1,
-  id: "e1",
-  tool: "price_history",
-  label: "NVDA",
-  subject: "NVDA",
-  source: "self-test",
-  asOf: "2026-01-02",
-};
+export const DETERMINISTIC_SOURCES: readonly Source[] = [
+  {
+    n: 1,
+    id: "e1",
+    tool: "price_history",
+    label: "NVDA 시장 자료",
+    subject: "NVDA-US",
+    source: "self-test-market",
+    asOf: "2026-01-02",
+  },
+  {
+    n: 2,
+    id: "e2",
+    tool: "filings",
+    label: "NVIDIA 공시",
+    subject: "NVIDIA-FILING",
+    source: "self-test-filing",
+    asOf: "2026-01-02",
+  },
+];
+export const DETERMINISTIC_SOURCE = DETERMINISTIC_SOURCES[0] as Source;
 
-export function deterministicReportFixture(analysisType: AnalysisType): StructuredReport {
+export function deterministicSources(turn: "initial" | "followup"): readonly Source[] {
+  if (turn === "initial") return DETERMINISTIC_SOURCES;
+  return [
+    {
+      n: 1,
+      id: "e3",
+      tool: "price_history",
+      label: "NVDA 후속 시장 자료",
+      subject: "NVDA-US-FOLLOWUP",
+      source: "self-test-followup-market",
+      asOf: "2026-01-03",
+    },
+    {
+      n: 2,
+      id: "e4",
+      tool: "filings",
+      label: "NVIDIA 후속 공시",
+      subject: "NVIDIA-FILING-FOLLOWUP",
+      source: "self-test-followup-filing",
+      asOf: "2026-01-03",
+    },
+  ];
+}
+
+export function deterministicReportFixture(
+  analysisType: AnalysisType,
+  verifiedModel = "deterministic-self-test",
+  turn: "initial" | "followup" = "initial",
+): StructuredReport {
+  const turnLabel = turn === "followup" ? "후속" : "초기";
+  const sources = deterministicSources(turn);
+  const marketEvidence = sources[0]?.id ?? "e1";
+  const filingEvidence = sources[1]?.id ?? "e2";
   const common = {
     schema_version: REPORT_SCHEMA_VERSION,
-    metadata: { company: "NVIDIA", ticker: "NVDA" },
+    metadata: { company: `NVIDIA [${filingEvidence}]`, ticker: "NVDA" },
   } as const;
   const raw = analysisType === "report"
     ? {
         ...common,
         format: "A",
         sections: {
-          key_metrics: [{ label: "검증 지표", value: "100 [e1]" }],
-          investment_thesis: [{ text: "검증용 투자 의견입니다. [e1]" }],
-          upside_factors: [{ text: "검증용 상승 요인입니다. [e1]" }],
-          key_risks: [{ text: "검증용 핵심 위험입니다. [e1]" }],
+          key_metrics: [{ label: `${turnLabel} 검증 지표`, value: `100 [${marketEvidence}]` }],
+          investment_thesis: [{
+            text: `${turnLabel} 검증용 투자 의견입니다. [${marketEvidence}, ${filingEvidence}]`,
+          }],
+          upside_factors: [{ text: `${turnLabel} 검증용 상승 요인입니다. [${filingEvidence}]` }],
+          key_risks: [{ text: `${turnLabel} 검증용 핵심 위험입니다. [${marketEvidence}]` }],
         },
       }
     : {
         ...common,
         format: "C",
         sections: {
-          executive_summary: [{ text: "검증용 요약입니다. [e1]" }],
-          company_business_model: [{ text: "검증용 비즈니스 모델입니다. [e1]" }],
-          industry_competition: [{ text: "검증용 산업 분석입니다. [e1]" }],
-          results_financial_condition: [{ text: "검증용 재무 분석입니다. [e1]" }],
-          valuation: [{ text: "검증용 가치 평가입니다. [e1]" }],
-          price_technical_analysis: [{ text: "검증용 주가 분석입니다. [e1]" }],
-          catalysts_and_risks: [{ text: "검증용 촉매 및 위험입니다. [e1]" }],
-          monitoring_indicators: [{ text: "검증용 모니터링 지표입니다. [e1]" }],
+          executive_summary: [{
+            text: `${turnLabel} 검증용 요약입니다. [${marketEvidence}, ${filingEvidence}]`,
+          }],
+          company_business_model: [{
+            text: `${turnLabel} 검증용 비즈니스 모델입니다. [${filingEvidence}]`,
+          }],
+          industry_competition: [{ text: `${turnLabel} 검증용 산업 분석입니다. [${marketEvidence}]` }],
+          results_financial_condition: [{
+            text: `${turnLabel} 검증용 재무 분석입니다. [${marketEvidence}]`,
+          }],
+          valuation: [{
+            text: `${turnLabel} 검증용 가치 평가입니다. [${marketEvidence}, ${filingEvidence}]`,
+          }],
+          price_technical_analysis: [{ text: `${turnLabel} 검증용 주가 분석입니다. [${marketEvidence}]` }],
+          catalysts_and_risks: [{ text: `${turnLabel} 검증용 촉매 및 위험입니다. [${filingEvidence}]` }],
+          monitoring_indicators: [{
+            text: `${turnLabel} 검증용 모니터링 지표입니다. [${marketEvidence}]`,
+          }],
         },
       };
   return normalizeModelReport(
     JSON.stringify(raw),
     analysisType,
-    [DETERMINISTIC_SOURCE],
-    { reportDate: "2026-01-02", verifiedModel: "deterministic-self-test" },
+    sources,
+    { reportDate: turn === "followup" ? "2026-01-03" : "2026-01-02", verifiedModel },
   );
 }

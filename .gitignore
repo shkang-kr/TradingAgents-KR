@@ -10,3 +10,4 @@ engine/dist-bin/
 dist/
 playwright-report/
 test-results/
+.agents/

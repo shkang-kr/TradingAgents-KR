@@ -1,4 +1,5 @@
 // Copyright 2026 Tauric Research
+// Modified by TradingAgents Web contributors, 2026
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Citations in an answer: the model writes recorded results' ids in brackets after a claim ([e7], or
@@ -40,30 +41,37 @@ const ITEM = String.raw`e[1-9]\d*(?:\s*[-\u2013\u2014]\s*e[1-9]\d*)?`;
 const GROUP = new RegExp(String.raw`\[\s*(${ITEM}(?:\s*[,;]\s*${ITEM})*)\s*\]`, "g");
 
 /**
- * A bracket's ids in the order written: each id as given, and a range's ids from one end to the other,
- * the ends as given and those between only where `exists` says there is such a result.
+ * A bracket's ids in the order written. Range endpoints are kept even when missing, while interior
+ * ids come only from the finite recorded-id set, so malformed or enormous endpoints cannot create
+ * an unbounded numeric loop.
  */
-function idsOf(group: string, exists: (id: string) => boolean): string[] {
+function idsOf(group: string, knownIds: readonly string[]): string[] {
   return group.split(/[,;]/).flatMap((item) => {
     const [from, to] = item.split(/[-\u2013\u2014]/).map((end) => end.trim());
     if (!from) return [];
-    if (!to) return [from];
-    const [a, b] = [Number(from.slice(1)), Number(to.slice(1))];
-    const step = a <= b ? 1 : -1;
-    const ids = [from];
-    for (let n = a + step; n !== b; n += step) if (exists(`e${n}`)) ids.push(`e${n}`);
-    if (b !== a) ids.push(to);
-    return ids;
+    if (!to || from === to) return [from];
+    const [a, b] = [BigInt(from.slice(1)), BigInt(to.slice(1))];
+    const ascending = a < b;
+    const between = knownIds
+      .filter((id) => /^e[1-9]\d*$/.test(id))
+      .map((id) => ({ id, n: BigInt(id.slice(1)) }))
+      .filter(({ n }) => n !== a && n !== b && n >= (ascending ? a : b) && n <= (ascending ? b : a))
+      .sort((left, right) => {
+        if (left.n === right.n) return 0;
+        const order = left.n < right.n ? -1 : 1;
+        return ascending ? order : -order;
+      })
+      .map(({ id }) => id);
+    return [from, ...between, to];
   });
 }
 
-/**
- * The ids an answer cites, each once, in the order they first appear; `exists` says which results
- * there are, for the ids inside a range.
- */
-export function citedIds(text: string, exists: (id: string) => boolean): string[] {
+/** The ids an answer cites, each once, in first-appearance order, resolved against recorded ids. */
+export function citedIds(text: string, knownIds: readonly string[]): string[] {
   const ids = new Set<string>();
-  for (const [, group] of text.matchAll(GROUP)) for (const id of idsOf(group as string, exists)) ids.add(id);
+  for (const [, group] of text.matchAll(GROUP)) {
+    for (const id of idsOf(group as string, knownIds)) ids.add(id);
+  }
   return [...ids];
 }
 
@@ -77,7 +85,7 @@ export function numberCitations(text: string, sources: readonly Pick<Source, "id
   return text.replace(new RegExp(String.raw`\s?${GROUP.source}`, "g"), (whole, group: string) => {
     const known = [
       ...new Set(
-        idsOf(group, (id) => numbers.has(id))
+        idsOf(group, [...numbers.keys()])
           .map((id) => numbers.get(id))
           .filter((n): n is number => n !== undefined),
       ),

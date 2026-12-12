@@ -19,6 +19,9 @@ class BridgeError(RuntimeError):
     pass
 
 
+MAX_JSONL_FRAME_BYTES = 4_000_000
+
+
 class EngineBridge:
     def __init__(self, home: Path, executable: Path | None = None) -> None:
         root = Path(__file__).resolve().parents[2]
@@ -104,6 +107,7 @@ class EngineBridge:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=self._environment(),
+                limit=MAX_JSONL_FRAME_BYTES + 1,
             )
         except OSError as error:
             raise BridgeError("분석 엔진을 시작하지 못했습니다") from error
@@ -133,7 +137,7 @@ class EngineBridge:
         except asyncio.CancelledError:
             await _stop(process)
             raise
-        except (BridgeError, OSError, UnicodeError):
+        except (BridgeError, OSError, UnicodeError, ValueError):
             await _stop(process)
             raise BridgeError("분석 엔진 요청이 실패했습니다") from None
         finally:
@@ -165,7 +169,7 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
 
 
 def _parse_response(line: bytes, request_id: str) -> dict[str, Any]:
-    if len(line) > 4_000_000:
+    if len(line) > MAX_JSONL_FRAME_BYTES:
         raise BridgeError("분석 엔진 응답이 너무 큽니다")
     try:
         value = json.loads(line.decode("utf-8"))

@@ -10,11 +10,15 @@ from typing import Any
 from tradingagents_web.bridge import BridgeError
 
 
-def structured_report_fixture(analysis_type: str, model: str) -> dict[str, Any]:
+def structured_report_fixture(
+    analysis_type: str,
+    model: str,
+    report_date: str = "2026-01-02",
+) -> dict[str, Any]:
     metadata = {
         "company": "NVIDIA <img src=x onerror=alert(1)>",
         "ticker": "NVDA",
-        "report_date": "2026-01-02",
+        "report_date": report_date,
         "verified_model": model,
     }
     def block(text: str) -> dict[str, Any]:
@@ -62,6 +66,12 @@ class FixtureEngine:
         self.cancelled = False
         self.deleted_sessions: list[str] = []
         self.purge_count = 0
+        self.approval_count = 0
+        self.report_dates = ["2026-01-02"]
+        self.invalid_report_format = False
+        self.tool_summary = "Market data ready"
+        self.tool_args = {"symbol": "NVDA"}
+        self.omit_approval_completion = False
 
     async def stream_turn(self, *, request_id, question, phase, analysis_type, model, session, on_event):
         self.calls.append(
@@ -114,7 +124,13 @@ class FixtureEngine:
                 )
             )
         else:
-            report = structured_report_fixture(analysis_type, model["model"])
+            if self.omit_approval_completion:
+                return current_session
+            report_date = self.report_dates[min(self.approval_count, len(self.report_dates) - 1)]
+            self.approval_count += 1
+            report = structured_report_fixture(analysis_type, model["model"], report_date)
+            if self.invalid_report_format:
+                report["format"] = []
             await on_event(
                 self._event(
                     current_session,
@@ -136,7 +152,7 @@ class FixtureEngine:
                         "type": "tool.called",
                         "call": "call-1",
                         "name": "price_history",
-                        "args": {"symbol": "NVDA"},
+                        "args": self.tool_args,
                         "label": "NVDA daily price history",
                         "kind": "data",
                     },
@@ -149,7 +165,7 @@ class FixtureEngine:
                     {
                         "type": "tool.completed",
                         "call": "call-1",
-                        "summary": "Market data ready",
+                        "summary": self.tool_summary,
                         "chars": 20,
                         "source": "fixture",
                         "evidence": "e1",
@@ -178,7 +194,7 @@ class FixtureEngine:
                                 "id": "e1",
                                 "tool": "market_data",
                                 "label": "NVDA <script>alert(1)</script>",
-                                "subject": "NVDA",
+                                "subject": "NVDA-SUBJECT",
                                 "source": "javascript:alert(1)",
                                 "asOf": "2026-01-02",
                             }

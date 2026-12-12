@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import tradingagents_web.app as app_module
 import uvicorn
-from fake_engine import FixtureEngine
+from fake_engine import FixtureEngine, structured_report_fixture
 from playwright.sync_api import sync_playwright
 from tradingagents_web.app import create_app
 from tradingagents_web.bridge import BridgeError
@@ -165,7 +165,12 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         source_text = page.locator("#source-list").text_content()
         assert "[1]" in source_text
         assert "자료: NVDA <script>alert(1)</script>" in source_text
+        assert "대상: NVDA-SUBJECT" in source_text
         assert "원문: javascript:alert(1)" in source_text
+        missing_subject = page.evaluate(
+            "() => sourceText({n: 1, label: '자료', tool: '도구', source: '원문'})"
+        )
+        assert "대상: 확인할 수 없습니다." in missing_subject
         assert page.locator("#pdf-button").is_enabled()
         progress = page.locator("#progress-list").text_content()
         assert "종합 분석 에이전트" in progress
@@ -175,9 +180,16 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
         assert "daily price history" not in progress
         assert "Market data ready" not in progress
 
+        def lose_followup_response(route):
+            response = route.fetch()
+            assert response.status == 202
+            route.abort("failed")
+
+        page.route("**/api/research/*/follow-up", lose_followup_response)
         page.locator("#followup").fill("핵심 위험만 다시 설명해 줘")
         page.locator("#followup-form button").click()
         page.get_by_text("질문 범위: 핵심 위험만 다시 설명해 줘", exact=True).wait_for()
+        page.unroute("**/api/research/*/follow-up")
         assert page.locator("#progress-list li").count() == 0
         assert page.locator("#report-sections").text_content() == ""
         assert page.locator("#source-list li").count() == 0
@@ -201,6 +213,180 @@ def test_editorial_plan_report_follow_up_and_safe_rendering(
 
         overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
         assert overflow <= 1
+        browser.close()
+
+
+def test_delayed_followup_response_cannot_erase_completed_report(live_server) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.locator("#model-select").select_option("openai.gpt-5")
+        page.locator("#question").fill("NVDA 지연 응답 검증")
+        page.locator("#research-form button[type=submit]").click()
+        page.get_by_text("질문 범위: NVDA 지연 응답 검증", exact=True).wait_for()
+        page.locator("#approve-plan").click()
+        page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
+
+        page.locator("#followup").fill("  공백 후속 질문  ")
+        page.locator("#followup-form button").click()
+        page.get_by_text("질문 범위: 공백 후속 질문", exact=True).wait_for()
+        assert page.locator("#followup").input_value() == ""
+        page.locator("#approve-plan").click()
+        page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
+
+        page.evaluate(
+            """() => {
+              const originalFetch = window.fetch.bind(window);
+              window.fetch = (...args) => {
+                const pending = originalFetch(...args);
+                if (String(args[0]).includes("/follow-up")) {
+                  return pending.then(response => new Promise(resolve => {
+                    window.__releaseFollowupResponse = () => resolve(response);
+                  }));
+                }
+                return pending;
+              };
+            }"""
+        )
+        delayed_question = "  동일 후속 질문  "
+        page.locator("#followup").fill(delayed_question)
+        page.locator("#followup-form button").click()
+        page.get_by_text("질문 범위: 동일 후속 질문", exact=True).wait_for()
+        page.locator("#approve-plan").click()
+        page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
+        completed = page.locator("#report-body").text_content()
+        assert page.locator("#pdf-button").is_enabled()
+        page.locator("#followup").fill(delayed_question)
+        page.evaluate("() => window.__releaseFollowupResponse()")
+        page.wait_for_timeout(100)
+        assert page.locator("#report-body").text_content() == completed
+        assert page.locator("#followup").input_value() == delayed_question
+        assert page.locator("#pdf-button").is_enabled()
+        browser.close()
+
+
+def test_followup_acknowledgement_invalidates_report_when_sse_is_disconnected(live_server) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.locator("#model-select").select_option("openai.gpt-5")
+        page.locator("#question").fill("NVDA SSE 단절 검증")
+        page.locator("#research-form button[type=submit]").click()
+        page.get_by_text("질문 범위: NVDA SSE 단절 검증", exact=True).wait_for()
+        page.locator("#approve-plan").click()
+        page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
+        assert page.locator("#pdf-button").is_enabled()
+
+        page.evaluate("() => { state.source.close(); state.source = null; }")
+        page.locator("#followup").fill("연결이 끊긴 후속 질문")
+        with page.expect_response("**/api/research/*/follow-up") as response_info:
+            page.locator("#followup-form button").click()
+        assert response_info.value.status == 202
+        assert page.locator("#report-panel").is_hidden()
+        assert page.locator("#plan-list li").count() == 0
+        assert page.locator("#pdf-button").is_disabled()
+        assert page.locator("#followup").input_value() == ""
+        browser.close()
+
+
+def test_replayed_completion_renders_without_approval_start_event(live_server) -> None:
+    report = structured_report_fixture("comprehensive", "openai.gpt-5")
+    sources = [
+        {
+            "n": 1,
+            "id": "e1",
+            "tool": "market_data",
+            "label": "NVDA",
+            "source": "fixture",
+            "asOf": "\u0085",
+        },
+        {
+            "n": 2,
+            "id": "e2",
+            "tool": "filings",
+            "label": "NVIDIA",
+            "source": "fixture-2",
+            "asOf": "\uFEFF",
+        },
+    ]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.evaluate(
+            """payload => {
+              beginWorkspace("재연결 보고서", "comprehensive");
+              handleEvent({type: "web.state", state: "running", phase: "plan"});
+              handleEvent({event: {type: "turn.completed", report: payload.report, sources: payload.sources}});
+              handleEvent({
+                type: "web.state", state: "ready_for_followup", phase: "approve",
+                report: payload.report, sources: payload.sources
+              });
+            }""",
+            {"report": report, "sources": sources},
+        )
+        page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
+        assert page.locator("#report-body [data-section]").count() == 9
+        assert page.locator("#pdf-button").is_enabled()
+        assert (page.locator("#source-list").text_content() or "").count("기준일: 확인할 수 없습니다.") == 2
+        assert page.locator("#approve-plan").is_disabled()
+        assert page.locator("#followup").is_enabled()
+
+        page.evaluate("() => handleEvent({type: 'web.state', state: 'running', phase: 'approve'})")
+        assert page.locator("#report-panel").is_hidden()
+        assert page.locator("#pdf-button").is_disabled()
+        assert page.locator("#progress-panel").is_visible()
+        assert page.locator("#status").text_content() == "분석 중"
+        assert page.locator("[data-stage='run']").evaluate("node => node.classList.contains('active')")
+        page.evaluate("() => handleEvent({type: 'web.state', state: 'running', phase: 'plan'})")
+        assert page.locator("#progress-panel").is_hidden()
+        assert page.locator("#plan-panel").is_visible()
+        assert page.locator("#status").text_content() == "계획 작성 중"
+        page.evaluate(
+            """payload => handleEvent({
+              type: "web.state", state: "ready_for_followup", phase: "approve",
+              report: payload.report, sources: payload.sources
+            })""",
+            {"report": report, "sources": sources},
+        )
+
+        page.evaluate(
+            """() => {
+              handleEvent({event: {type: "agent.started", agent: "main"}});
+              handleEvent({
+                type: "web.state", state: "awaiting_approval", phase: "plan", plan: ["재연결된 새 계획"]
+              });
+            }"""
+        )
+        page.get_by_text("재연결된 새 계획", exact=True).wait_for()
+        assert page.locator("#report-panel").is_hidden()
+        assert page.locator("#pdf-button").is_disabled()
+        assert page.locator("#approve-plan").is_enabled()
+        assert page.locator("#followup").is_disabled()
+        assert page.locator("#progress-list li").count() == 0
+        page.evaluate("() => handleEvent({type: 'web.state', state: 'running', phase: 'approve'})")
+        assert page.locator("#progress-list li").count() == 0
+
+        for terminal_state in ("error", "cancelled"):
+            page.evaluate(
+                """payload => {
+                  handleEvent({
+                    type: "web.state", state: "ready_for_followup", phase: "approve",
+                    report: payload.report, sources: payload.sources
+                  });
+                  handleEvent({type: "web.state", state: payload.terminal, phase: "plan"});
+                }""",
+                {"report": report, "sources": sources, "terminal": terminal_state},
+            )
+            assert page.locator("#report-panel").is_hidden()
+            assert page.locator("#pdf-button").is_disabled()
+            assert page.locator("#approve-plan").is_disabled()
+            assert page.locator("#followup").is_disabled()
+            expected_title = "분석이 중지되었습니다" if terminal_state == "cancelled" else "분석을 완료하지 못했습니다"
+            assert page.locator("#research-title").text_content() == expected_title
+            assert not page.locator("[data-stage='report']").evaluate("node => node.classList.contains('active')")
         browser.close()
 
 

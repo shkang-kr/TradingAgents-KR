@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
@@ -31,6 +32,7 @@ ASSETS = Path(__file__).resolve().parent / "assets" / "fonts"
 REGULAR_FONT = "TradingAgents-NanumGothic"
 BOLD_FONT = "TradingAgents-NanumGothic-Bold"
 MISSING_GLYPH_REPLACEMENT = "□"
+DISPLAY_EDGE_SPACE = re.compile(r"^[\s\uFEFF]+|[\s\uFEFF]+$")
 
 SECTION_TITLES = {
     "key_metrics": "핵심 지표",
@@ -93,7 +95,10 @@ def _paragraph(text: str, style: ParagraphStyle) -> Paragraph:
 
 
 def _display(value: Any) -> str:
-    return value.strip() if isinstance(value, str) and value.strip() else UNAVAILABLE_TEXT
+    if not isinstance(value, str):
+        return UNAVAILABLE_TEXT
+    trimmed = DISPLAY_EDGE_SPACE.sub("", value)
+    return trimmed or UNAVAILABLE_TEXT
 
 
 def _source_text(source: dict[str, Any]) -> str:
@@ -101,6 +106,7 @@ def _source_text(source: dict[str, Any]) -> str:
     citation = f"[{number}]" if isinstance(number, int) and not isinstance(number, bool) and number > 0 else "[출처 번호 확인할 수 없습니다.]"
     fields = (
         ("자료", source.get("label")),
+        ("대상", source.get("subject")),
         ("도구", source.get("tool")),
         ("원문", source.get("source")),
         ("기준일", source.get("asOf")),
@@ -123,6 +129,7 @@ def build_report_pdf(
         analysis_type=content.analysis_type,
         verified_model=content.model,
     )
+    report_date = report["metadata"]["report_date"]
 
     styles = getSampleStyleSheet()
     body = ParagraphStyle(
@@ -207,7 +214,7 @@ def build_report_pdf(
                 Spacer(1, 8 * mm),
                 _paragraph(f"사용 모델  {_display(content.model)}", cover_meta),
                 _paragraph(f"분석 유형  {deliverable_title}", cover_meta),
-                _paragraph(f"작성일  {content.created_at.astimezone().strftime('%Y-%m-%d')}", cover_meta),
+                _paragraph(f"작성일  {report_date}", cover_meta),
                 PageBreak(),
             ]
         )
@@ -231,8 +238,6 @@ def build_report_pdf(
     report_story: list[Any] = [
         _paragraph(deliverable_title, meta),
         _paragraph(f"{company} · {ticker}", report_title),
-        _paragraph(f"기업  {company}", meta),
-        _paragraph(f"티커  {ticker}", meta),
         _paragraph(f"기준일  {_display(metadata.get('report_date'))}", meta),
         _paragraph(f"검증 모델  {_display(metadata.get('verified_model'))}", meta),
     ]

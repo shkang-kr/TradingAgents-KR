@@ -5,8 +5,9 @@ import type { Event, EventEnvelope } from "../vendor/tradingagents/src/contracts
 import { EVENT_SCHEMA_VERSION } from "../vendor/tradingagents/src/contracts/events.js";
 import { message } from "../vendor/tradingagents/src/contracts/messages.js";
 import {
-  DETERMINISTIC_SOURCE,
+  DETERMINISTIC_SOURCES,
   deterministicReportFixture,
+  deterministicSources,
   reportPlainText,
   type StructuredReport,
 } from "./report-contract.js";
@@ -33,9 +34,15 @@ export function selfTestTurnEvents(
   question: string,
   phase: string,
   outputIntent: "report" | "comprehensive" = "comprehensive",
+  verifiedModel = "deterministic-self-test",
 ): WebEventEnvelope[] {
   if (phase === "approve") {
-    const report = deterministicReportFixture(outputIntent);
+    const fixtureTurn = question.includes("후속") ? "followup" : "initial";
+    const sources = deterministicSources(fixtureTurn);
+    const market = sources[0];
+    const filing = sources[1];
+    if (!market || !filing) throw new Error("deterministic sources are incomplete");
+    const report = deterministicReportFixture(outputIntent, verifiedModel, fixtureTurn);
     return envelopes("t3", [
       { type: "turn.started", question: message("app.runPlan"), mode: "auto" },
       {
@@ -43,14 +50,14 @@ export function selfTestTurnEvents(
         agent: "main",
         label: outputIntent === "report" ? "리서치 보고서" : "종합 분석",
         tier: "deep",
-        model: "deterministic-self-test",
+        model: verifiedModel,
       },
       {
         type: "tool.called",
         call: "call-1",
         name: "price_history",
         args: { symbol: "NVDA" },
-        label: "NVDA 가격 이력",
+        label: market.label,
         kind: "data",
       },
       {
@@ -58,15 +65,32 @@ export function selfTestTurnEvents(
         call: "call-1",
         summary: "검증용 시장 자료",
         chars: 10,
-        source: "self-test",
-        evidence: "e1",
-        asOf: "2026-01-02",
+        source: market.source,
+        evidence: market.id,
+        asOf: market.asOf,
+      },
+      {
+        type: "tool.called",
+        call: "call-2",
+        name: "filings",
+        args: { symbol: "NVDA" },
+        label: filing.label,
+        kind: "data",
+      },
+      {
+        type: "tool.completed",
+        call: "call-2",
+        summary: "검증용 공시 자료",
+        chars: 10,
+        source: filing.source,
+        evidence: filing.id,
+        asOf: filing.asOf,
       },
       {
         type: "turn.completed",
         answer: reportPlainText(report),
         report,
-        sources: [DETERMINISTIC_SOURCE],
+        sources: [...sources],
         usage: ZERO_USAGE,
         durationMs: 2,
       },
@@ -169,15 +193,32 @@ export function selfTestEvents(): WebEventEnvelope[] {
       call: "call-1",
       summary: "검증용 시장 자료",
       chars: 10,
-      source: "self-test",
+      source: "self-test-market",
       evidence: "e1",
+      asOf: "2026-01-02",
+    }, "t3.main"),
+    envelope("t3", {
+      type: "tool.called",
+      call: "call-2",
+      name: "filings",
+      args: { symbol: "NVDA" },
+      label: "NVIDIA 공시",
+      kind: "data",
+    }, "t3.main"),
+    envelope("t3", {
+      type: "tool.completed",
+      call: "call-2",
+      summary: "검증용 공시 자료",
+      chars: 10,
+      source: "self-test-filing",
+      evidence: "e2",
       asOf: "2026-01-02",
     }, "t3.main"),
     envelope("t3", {
       type: "turn.completed",
       answer: reportPlainText(report),
       report,
-      sources: [DETERMINISTIC_SOURCE],
+      sources: [...DETERMINISTIC_SOURCES],
       usage: ZERO_USAGE,
       durationMs: 2,
     }),

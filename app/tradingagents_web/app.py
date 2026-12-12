@@ -256,7 +256,8 @@ def create_app(
             )
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
-        filename = f"tradingagents-report-{research.created_at:%Y%m%d}-{research.id[:8]}.pdf"
+        report_date = research.report["metadata"]["report_date"].replace("-", "")
+        filename = f"tradingagents-report-{report_date}-{research.id[:8]}.pdf"
         return StreamingResponse(
             io.BytesIO(payload),
             media_type="application/pdf",

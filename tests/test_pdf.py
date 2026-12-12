@@ -68,6 +68,7 @@ def _content(analysis_type: str) -> ReportContent:
                 "n": 1,
                 "id": "e1",
                 "label": "NVDA <script>alert(1)</script>",
+                "subject": "NVDA-SUBJECT",
                 "tool": "market_data",
                 "source": "javascript:alert(1)",
                 "asOf": "2026-01-02",
@@ -154,6 +155,7 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     assert "[1]" in text
     assert "[e1]" not in text
     assert "자료: NVDA <script>alert(1)</script>" in text
+    assert "대상: NVDA-SUBJECT" in text
     assert "원문: javascript:alert(1)" in text
     font_names = _font_names(reader)
     assert any("NanumGothic" in name for name in font_names)
@@ -168,6 +170,79 @@ def test_format_a_body_is_one_page_and_uses_fixed_order_with_matching_citations(
     assert "한국어 투자 의견입니다. <script>alert(1)</script> [1]" in text
     assert "[1] 자료: NVDA <script>alert(1)</script>" in text
     assert "javascript:alert(1)" in text
+
+
+def test_pdf_renders_cited_metadata_once() -> None:
+    content = _content("report")
+    report = copy.deepcopy(content.report)
+    report["metadata"]["company"] = "NVIDIA [1]"
+    cited = ReportContent(
+        question=content.question,
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=content.approved_scope,
+        revisions=content.revisions,
+        report=report,
+        sources=content.sources,
+    )
+    _, text = _pdf_text(build_report_pdf(cited, include_cover=False, include_approved_scope=False))
+    assert text.count("NVIDIA [1]") == 1
+
+    for blank_value in ("\u0085", "\uFEFF"):
+        blank_date_source = copy.deepcopy(content.sources)
+        blank_date_source[0]["asOf"] = blank_value
+        blank_date_source[0].pop("subject")
+        blank_date = ReportContent(
+            question=content.question,
+            model=content.model,
+            analysis_type=content.analysis_type,
+            created_at=content.created_at,
+            approved_scope=content.approved_scope,
+            revisions=content.revisions,
+            report=content.report,
+            sources=blank_date_source,
+        )
+        _, blank_date_text = _pdf_text(
+            build_report_pdf(blank_date, include_cover=False, include_approved_scope=False)
+        )
+        assert "기준일: 확인할 수 없습니다." in blank_date_text
+        assert "대상: 확인할 수 없습니다." in blank_date_text
+
+    nested_report = copy.deepcopy(content.report)
+    nested_report["sections"]["investment_thesis"][0]["text"] = "근거 [예[e99]]"
+    nested = ReportContent(
+        question=content.question,
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=content.approved_scope,
+        revisions=content.revisions,
+        report=nested_report,
+        sources=content.sources,
+    )
+    with pytest.raises(ValueError, match="인용 형식"):
+        build_report_pdf(nested, include_cover=False, include_approved_scope=False)
+
+    unsupported_report = copy.deepcopy(content.report)
+    unsupported_report["sections"] = {
+        "key_metrics": [{"label": "영업이익 800% 증가", "value": "증가세", "unavailable": False}],
+        "investment_thesis": [{"text": "영업이익이 900% 늘었다", "unavailable": False}],
+        "upside_factors": [{"text": "상승 전망", "unavailable": False}],
+        "key_risks": [{"text": "위험 전망", "unavailable": False}],
+    }
+    unsupported = ReportContent(
+        question=content.question,
+        model=content.model,
+        analysis_type=content.analysis_type,
+        created_at=content.created_at,
+        approved_scope=content.approved_scope,
+        revisions=content.revisions,
+        report=unsupported_report,
+        sources=[],
+    )
+    with pytest.raises(ValueError, match="수치 항목"):
+        build_report_pdf(unsupported, include_cover=False, include_approved_scope=False)
 
 
 def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> None:

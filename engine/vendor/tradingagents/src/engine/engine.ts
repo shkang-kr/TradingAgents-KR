@@ -1,4 +1,5 @@
 // Copyright 2026 Tauric Research
+// Modified by TradingAgents Web contributors, 2026
 // SPDX-License-Identifier: Apache-2.0
 /**
  * The engine: one session of questions and answers. It runs the main agent for each question and
@@ -37,6 +38,25 @@ import { calendarContext } from "./calendar.js";
 import { compact, compactionPlan, turnsOf } from "./compaction.js";
 import { type RunRecord, type Skill, TurnRuntime } from "./delegation.js";
 import type { Memory } from "./memory.js";
+
+export function decodedCitationFields(answer: string): string[] {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(answer);
+  } catch {
+    return [answer];
+  }
+  const strings: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") strings.push(value);
+    else if (Array.isArray(value)) for (const item of value) collect(item);
+    else if (typeof value === "object" && value !== null) {
+      for (const item of Object.values(value)) collect(item);
+    }
+  };
+  collect(decoded);
+  return strings.length ? strings : [answer];
+}
 
 export type EngineOptions = {
   client: ModelClient;
@@ -423,7 +443,11 @@ export class Engine {
         }
         // The answer's citations, numbered for people; ids that name no record are kept apart.
         const cited = (answer: string) => {
-          const { sources, missing } = citationsOf(answer, (id) => this.evidence.get(id));
+          const { sources, missing } = citationsOf(
+            decodedCitationFields(answer),
+            (id) => this.evidence.get(id),
+            this.evidence.ids(),
+          );
           return {
             ...(sources.length ? { sources } : {}),
             ...(missing.length ? { missingCitations: missing } : {}),

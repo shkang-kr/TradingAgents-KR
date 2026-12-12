@@ -1,4 +1,5 @@
 // Copyright 2026 Tauric Research
+// Modified by TradingAgents Web contributors, 2026
 // SPDX-License-Identifier: Apache-2.0
 /**
  * The terminal transcript as state: a pure fold over engine events, so what the screen shows can be
@@ -430,7 +431,7 @@ function place(state: TranscriptState, block: BlockBody): TranscriptState {
  * so the numbers written while the answer streams are the ones its sources carry at the end.
  */
 function noteCited(citations: TranscriptState["citations"], text: string): TranscriptState["citations"] {
-  const fresh = citedIds(text, (id) => citations.recorded.includes(id)).filter(
+  const fresh = citedIds(text, citations.recorded).filter(
     (id) => citations.recorded.includes(id) && !citations.cited.some((cited) => cited.id === id),
   );
   if (!fresh.length) return citations;

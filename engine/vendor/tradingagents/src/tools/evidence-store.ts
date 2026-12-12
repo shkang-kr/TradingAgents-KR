@@ -1,4 +1,5 @@
 // Copyright 2026 Tauric Research
+// Modified by TradingAgents Web contributors, 2026
 // SPDX-License-Identifier: Apache-2.0
 /**
  * The results a session's tools returned, recorded under ids (`e1`, `e2`, ...) the model cites and
@@ -90,6 +91,10 @@ export class EvidenceStore {
     return this.records.get(id);
   }
 
+  ids(): string[] {
+    return [...this.records.keys()];
+  }
+
   /** The records a turn published, in order. */
   of(turn: string): EvidenceRecord[] {
     return [...this.records.values()].filter((record) => record.turn === turn);
@@ -154,12 +159,17 @@ export class EvidenceStore {
 
 /** The records an answer cites, numbered by first appearance, and the ids it cites that name none. */
 export function citationsOf(
-  answer: string,
+  fields: string | readonly string[],
   get: (id: string) => EvidenceRecord | undefined,
+  knownIds: readonly string[],
 ): { sources: Source[]; missing: string[] } {
   const sources: Source[] = [];
   const missing: string[] = [];
-  for (const id of citedIds(answer, (id) => get(id) !== undefined)) {
+  const cited = new Set<string>();
+  for (const field of typeof fields === "string" ? [fields] : fields) {
+    for (const id of citedIds(field, knownIds)) cited.add(id);
+  }
+  for (const id of cited) {
     const record = get(id);
     if (!record) {
       missing.push(id);

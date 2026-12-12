@@ -18,6 +18,19 @@ from .report_contract import ReportContractError, validate_structured_report
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+def _utf8_safe(value: Any) -> Any:
+    if isinstance(value, str):
+        return "".join("\uFFFD" if 0xD800 <= ord(character) <= 0xDFFF else character for character in value)
+    if isinstance(value, list):
+        return [_utf8_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            _utf8_safe(name) if isinstance(name, str) else name: _utf8_safe(item)
+            for name, item in value.items()
+        }
+    return value
+
+
 class ResearchEngine(Protocol):
     async def stream_turn(
         self,
@@ -60,6 +73,7 @@ class Research:
     report: dict[str, Any] | None = None
     sources: list[dict[str, Any]] = field(default_factory=list)
     state: str = "planning"
+    phase: str = "plan"
     engine_session: str | None = None
     active: bool = False
     task: asyncio.Task[None] | None = None
@@ -68,8 +82,9 @@ class Research:
     condition: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     async def publish(self, data: dict[str, Any]) -> None:
+        safe_data = _utf8_safe(data)
         async with self.condition:
-            self.events.append(StreamItem(self.next_event_id, data))
+            self.events.append(StreamItem(self.next_event_id, safe_data))
             self.next_event_id += 1
             self.condition.notify_all()
 
@@ -133,7 +148,7 @@ class ResearchManager:
         if research.state != "awaiting_approval":
             raise ResearchStateError("plan is not awaiting approval")
         research.approved_plan = list(research.plan)
-        await self._start(research, question="승인", phase="approve", next_state="ready_for_followup")
+        await self._start(research, question=research.question, phase="approve", next_state="ready_for_followup")
 
     async def follow_up(self, research: Research, question: str) -> None:
         if research.state != "ready_for_followup":
@@ -157,6 +172,7 @@ class ResearchManager:
         if research.active:
             raise ResearchBusy("a turn is already running")
         research.active = True
+        research.phase = phase
         research.last_accessed_at = datetime.now(UTC)
         research.state = "running"
         await research.publish({"type": "web.state", "state": "running", "phase": phase})
@@ -170,6 +186,7 @@ class ResearchManager:
 
         async def on_event(envelope: dict[str, Any]) -> None:
             nonlocal failed
+            envelope = _utf8_safe(envelope)
             event = envelope["event"]
             event_type = event["type"]
             if event_type == "plan.updated":
@@ -217,8 +234,10 @@ class ResearchManager:
                 on_event=on_event,
             )
             research.engine_session = session
+            if phase == "approve" and research.report is None:
+                raise BridgeError("승인된 분석에 구조화 보고서가 없습니다")
             research.state = "error" if failed else next_state
-            await research.publish({"type": "web.state", "state": research.state, "phase": phase})
+            await research.publish(self._state_event(research))
         except asyncio.CancelledError:
             research.state = "cancelled"
             await research.publish({"type": "web.state", "state": "cancelled", "phase": phase})
@@ -247,17 +266,36 @@ class ResearchManager:
         for session in {research.engine_session for research in evicted if research.engine_session}:
             await self.engine.delete_session(session)
 
+    def _state_event(self, research: Research) -> dict[str, Any]:
+        event: dict[str, Any] = {"type": "web.state", "state": research.state, "phase": research.phase}
+        if research.state == "awaiting_approval":
+            event["plan"] = list(research.plan)
+        elif research.state == "ready_for_followup" and research.report is not None:
+            event["report"] = research.report
+            event["sources"] = list(research.sources)
+        return event
+
     async def stream(self, research: Research, after: int = 0, *, once: bool = False) -> AsyncIterator[str]:
         cursor = max(after, 0)
         yield "retry: 1500\n\n"
         while True:
             async with research.condition:
-                pending = [item for item in research.events if item.id > cursor]
-                if not pending:
+                first_id = research.events[0].id if research.events else None
+                last_id = research.events[-1].id if research.events else None
+                replay_gap = first_id is not None and cursor < first_id - 1
+                pending = [] if replay_gap else [item for item in research.events if item.id > cursor]
+                if not replay_gap and not pending:
                     if once:
                         return
                     await research.condition.wait()
                     continue
+            if replay_gap and last_id is not None:
+                cursor = last_id
+                snapshot = json.dumps(self._state_event(research), ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {last_id}\ndata: {snapshot}\n\n"
+                if once:
+                    return
+                continue
             for item in pending:
                 cursor = item.id
                 payload = json.dumps(item.data, ensure_ascii=False, separators=(",", ":"))

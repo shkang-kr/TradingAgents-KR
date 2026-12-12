@@ -22,7 +22,12 @@ import {
 } from "../vendor/tradingagents/src/config/credentials.js";
 import { TauricApplications } from "../vendor/tradingagents/src/data/tauric/applications.js";
 import { selfTestEvents, selfTestTurnEvents } from "./protocol.js";
-import { normalizeModelReport, reportPlainText } from "./report-contract.js";
+import {
+  citedSourceNumbers,
+  normalizeModelReport,
+  reportPlainText,
+  safeUnicodeText,
+} from "./report-contract.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Command = { command: string; requestId?: string; [key: string]: unknown };
@@ -187,7 +192,12 @@ async function runTurn(command: Command): Promise<void> {
     throw new Error("verified model credentials are required");
   }
   if (deterministicSelfTest()) {
-    for (const event of selfTestTurnEvents(question, String(command.phase ?? "plan"), outputIntent)) {
+    for (const event of selfTestTurnEvents(
+      question,
+      String(command.phase ?? "plan"),
+      outputIntent,
+      modelName,
+    )) {
       safeWrite({ ok: true, requestId: command.requestId ?? null, event }, [modelKey, stored.tauric ?? ""]);
     }
     safeWrite({
@@ -240,13 +250,28 @@ async function runTurn(command: Command): Promise<void> {
           event.event.sources ?? [],
           { reportDate, verifiedModel: modelName },
         );
+        const sourceNumbers = citedSourceNumbers(report);
+        const sources = (event.event.sources ?? [])
+          .filter((source) => sourceNumbers.has(source.n))
+          .map((source) => Object.fromEntries(
+            Object.entries(source).map(([name, value]) => [
+              name,
+              typeof value === "string" ? safeUnicodeText(value) : value,
+            ]),
+          ) as typeof source);
+        const { sources: _unfilteredSources, ...completed } = event.event;
         safeWrite(
           {
             ok: true,
             requestId: command.requestId ?? null,
             event: {
               ...event,
-              event: { ...event.event, answer: reportPlainText(report), report },
+              event: {
+                ...completed,
+                answer: reportPlainText(report),
+                report,
+                ...(sources.length ? { sources } : {}),
+              },
             },
           },
           [modelKey, stored.tauric ?? ""],
