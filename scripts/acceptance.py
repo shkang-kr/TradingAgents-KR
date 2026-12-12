@@ -10,7 +10,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import socket
 import stat
 import subprocess
@@ -590,10 +589,9 @@ def run_acceptance(source: Path, archive: Path) -> None:
         clean_home.mkdir(mode=0o700)
         extract_with_modes(archive, extraction)
         release = extraction / prefix
-        launcher = release / "start.sh"
+        launcher = release / "start"
         if not os.access(launcher, os.X_OK) or not os.access(release / ENGINE, os.X_OK):
             raise AssertionError("release launcher or engine is not executable")
-        log_path = temporary / "launcher.log"
         environment = os.environ.copy()
         environment.update(
             HOME=str(clean_home),
@@ -603,19 +601,38 @@ def run_acceptance(source: Path, archive: Path) -> None:
             TRADINGAGENTS_WEB_OPEN_BROWSER="0",
             PYTHONUNBUFFERED="1",
         )
-        with log_path.open("w", encoding="utf-8") as log:
-            process = subprocess.Popen(
-                [str(launcher)],
-                cwd=release,
-                env=environment,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                text=True,
-                start_new_session=True,
-            )
+        started = subprocess.run(
+            [str(launcher)],
+            cwd=release,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=130,
+        )
+        if started.returncode != 0:
+            raise AssertionError(f"background launcher failed: {started.stderr}")
+        launcher_runtime = state_home / "launcher"
+        process_state = launcher_runtime / "process.json"
+        log_path = launcher_runtime / "tradingagents-web.log"
         try:
             wait_for_health()
             assert_loopback_listener()
+            if stat.S_IMODE(process_state.stat().st_mode) != 0o600:
+                raise AssertionError("launcher process state mode is not 0600")
+            if stat.S_IMODE(log_path.stat().st_mode) != 0o600:
+                raise AssertionError("launcher log mode is not 0600")
+            duplicate = subprocess.run(
+                [str(launcher)],
+                cwd=release,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            if duplicate.returncode == 0 or "already running" not in duplicate.stderr:
+                raise AssertionError("background launcher did not reject a duplicate start")
             report_evidence = configure_and_drive_ui(temporary)
             credentials = state_home / "credentials.json"
             if stat.S_IMODE(state_home.stat().st_mode) != 0o700:
@@ -626,24 +643,28 @@ def run_acceptance(source: Path, archive: Path) -> None:
             if set(locations) != {credentials.resolve()}:
                 raise AssertionError(f"sentinel credential leaked: {locations}")
         finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGINT)
-                try:
-                    process.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    process.wait(timeout=10)
+            stopped = subprocess.run(
+                [str(launcher), "stop"],
+                cwd=release,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+            if stopped.returncode != 0:
+                raise AssertionError(f"background launcher did not stop: {stopped.stderr}")
         deadline = time.monotonic() + 5
         while port_is_open() and time.monotonic() < deadline:
             time.sleep(0.1)
         if port_is_open():
-            raise AssertionError("Ctrl+C did not close port 8765")
-        if process.returncode not in (0, 130):
-            raise AssertionError(f"launcher exited with {process.returncode}; log={log_path.read_text(encoding='utf-8')}")
+            raise AssertionError("./start stop did not close port 8765")
+        if process_state.exists():
+            raise AssertionError("launcher process state remained after stop")
         print(f"zip path: {evidence['zip']}")
         print(f"zip size: {evidence['size']} bytes")
         print(f"zip sha256: {evidence['sha256']}")
-        print(f"exact run command: cd {release} && ./start.sh")
+        print(f"exact run command: cd {release} && ./start")
         print("source test result: fresh tracked copy install/compile/verification/release build PASS")
         print("archive test result: clean extraction, loopback/UI/PDF/security/shutdown checks PASS")
         print(f"supported target: {evidence['target']}")

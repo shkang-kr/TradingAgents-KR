@@ -212,6 +212,12 @@ def test_workflows_pin_actions_cover_supported_target_and_create_only_draft_rele
 
 
 def test_release_scripts_and_shell_verifier_are_executable() -> None:
-    for relative in ("scripts/verify.sh", "scripts/ensure_engine.sh", "start.sh", "start.command"):
+    for relative in (
+        "scripts/verify.sh",
+        "scripts/ensure_engine.sh",
+        "start",
+        "start.sh",
+        "start.command",
+    ):
         path = ROOT / relative
         assert os.access(path, os.X_OK), relative

@@ -6,6 +6,26 @@ set -eu
 ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
 
+case "$#" in
+    0) ;;
+    2)
+        if [ "$1" != '--managed' ]; then
+            printf '%s\n' '사용법: ./start.sh [--managed TOKEN]' >&2
+            exit 2
+        fi
+        case "$2" in
+            ''|*[!0123456789abcdef]*)
+                printf '%s\n' '관리 실행 토큰이 올바르지 않습니다.' >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        printf '%s\n' '사용법: ./start.sh [--managed TOKEN]' >&2
+        exit 2
+        ;;
+esac
+
 OS=$(uname -s)
 ARCH=$(uname -m)
 if [ -e "$ROOT_DIR/.git" ]; then

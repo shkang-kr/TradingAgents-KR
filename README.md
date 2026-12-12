@@ -14,10 +14,10 @@ v0.1.0의 공식 지원 환경은 **macOS Apple Silicon(`darwin-arm64`)**입니�
 4. 터미널에서 그 폴더로 이동해 실행합니다.
 
 ```sh
-./start.sh
+./start
 ```
 
-macOS Finder에서는 `start.command`를 더블 클릭해도 됩니다. 처음 실행할 때 해당 폴더의 `.venv`에 필요한 Python 라이브러리를 자동으로 설치합니다. `sudo`, 전역 설치, Docker는 필요하지 않습니다.
+`./start`는 준비가 끝날 때까지만 기다린 뒤 애플리케이션을 백그라운드에서 계속 실행합니다. 실행 PID와 로그는 사용자 전용 상태 폴더의 `launcher` 아래에서 관리합니다. macOS Finder에서는 `start.command`를 더블 클릭해도 같은 방식으로 시작합니다. 처음 실행할 때 해당 폴더의 `.venv`에 필요한 Python 라이브러리를 자동으로 설치합니다. `sudo`, 전역 설치, Docker는 필요하지 않습니다. 터미널에 연결한 채 진단해야 할 때만 `./start.sh`를 사용하며, 이 경우 `Ctrl+C`로 종료합니다.
 
 ## 사전 준비: Python 설치 또는 업그레이드
 
@@ -33,7 +33,7 @@ macOS에서는 [python.org](https://www.python.org/downloads/macos/) 설치 프�
 brew install python@3.11
 ```
 
-`start.sh` 자체는 `sudo`를 사용하지 않습니다. Python을 업그레이드한 뒤 기존 `.venv`가 이전 버전을 사용하면 애플리케이션 폴더의 `.venv`만 삭제하고 다시 실행하세요.
+`start`와 내부의 `start.sh`는 `sudo`를 사용하지 않습니다. Python을 업그레이드한 뒤 기존 `.venv`가 이전 버전을 사용하면 애플리케이션을 `./start stop`으로 중지하고 폴더의 `.venv`만 삭제한 뒤 다시 실행하세요.
 
 ## 처음 실행과 API 키
 
@@ -69,8 +69,9 @@ PDF는 메모리에서 만들어져 브라우저로 전송됩니다. 애플리�
 
 ## 중지, 다시 시작, 업데이트, 제거
 
-- **중지**: 실행 중인 터미널에서 `Ctrl+C`를 누릅니다.
-- **다시 시작**: 같은 폴더에서 `./start.sh`를 다시 실행합니다. 기존 `.venv`를 재사용합니다.
+- **실행 상태 확인**: 같은 폴더에서 `./start status`를 실행합니다.
+- **중지**: 같은 폴더에서 `./start stop`을 실행합니다. 이 명령은 해당 `start`가 기록한 PID와 소유 토큰을 확인한 프로세스만 종료합니다.
+- **다시 시작**: `./start stop`이 끝난 뒤 `./start`를 실행합니다. 기존 `.venv`를 재사용합니다.
 - **업데이트**: 새 Release 압축을 새 폴더에 풀고 실행합니다. 필요한 설정을 유지하려면 아래 상태 폴더를 그대로 둡니다.
 - **프로그램 제거**: 압축을 푼 애플리케이션 폴더를 삭제합니다.
 - **키·설정·남은 세션 기록까지 제거**: 프로그램을 중지한 뒤 상태 폴더도 삭제합니다.
@@ -105,7 +106,7 @@ shasum -a 256 -c SHA256SUMS
 
 ### 포트 8765를 사용할 수 없습니다
 
-이미 실행 중인 TradingAgents Web 터미널을 찾아 `Ctrl+C`로 종료합니다. 포트 변경은 지원하지 않습니다. macOS에서 다음 명령으로 확인할 수 있습니다.
+이미 백그라운드로 실행 중이면 `./start status`로 확인하고 `./start stop`으로 종료합니다. PID 파일이 오래되었으면 `status` 또는 다음 `start`가 안전하게 정리합니다. 다른 프로그램이 포트를 사용하면 `start`는 그 프로세스를 종료하지 않고 실패합니다. 포트 변경은 지원하지 않습니다. macOS에서 다음 명령으로 확인할 수 있습니다.
 
 ```sh
 lsof -nP -iTCP:8765 -sTCP:LISTEN
@@ -117,7 +118,7 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 ### macOS가 `start.command` 실행을 막습니다
 
-다운로드 출처와 체크섬을 먼저 확인한 뒤 Finder의 **개인정보 보호 및 보안** 안내를 따르거나 터미널에서 `./start.sh`를 실행하세요. 보안 기능을 전역으로 끄지 마세요.
+다운로드 출처와 체크섬을 먼저 확인한 뒤 Finder의 **개인정보 보호 및 보안** 안내를 따르거나 터미널에서 `./start`를 실행하세요. 보안 기능을 전역으로 끄지 마세요.
 
 ### 분석 엔진이 없다고 표시됩니다
 
@@ -134,14 +135,14 @@ npm --prefix engine ci --ignore-scripts
 node engine/node_modules/bun/install.js
 npm --prefix engine run check
 npm --prefix engine run compile -- --target current
-./start.sh
+./start
 ```
 
 전체 테스트는 다음처럼 실행합니다.
 
 ```sh
 .venv/bin/pytest -q
-shellcheck start.sh start.command scripts/ensure_engine.sh
+shellcheck start start.sh start.command scripts/ensure_engine.sh
 .venv/bin/ruff check app tests scripts
 ```
 

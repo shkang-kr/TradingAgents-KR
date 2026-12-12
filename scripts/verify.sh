@@ -15,9 +15,9 @@ npm --prefix engine run check
 .venv/bin/python -m ruff check app tests scripts
 .venv/bin/python -m pytest -q
 if command -v shellcheck >/dev/null 2>&1; then
-    shellcheck start.sh start.command scripts/ensure_engine.sh scripts/verify.sh
+    shellcheck start start.sh start.command scripts/ensure_engine.sh scripts/verify.sh
 else
     printf '%s\n' 'shellcheck is unavailable; shell syntax checks will still run.'
 fi
-sh -n start.sh start.command scripts/ensure_engine.sh scripts/verify.sh
+sh -n start start.sh start.command scripts/ensure_engine.sh scripts/verify.sh
 printf '%s\n' 'source verification: PASS'

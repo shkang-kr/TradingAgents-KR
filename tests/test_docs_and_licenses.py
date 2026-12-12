@@ -80,6 +80,8 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     required = (
         "GitHub Release 압축 파일",
         "Python 설치 또는 업그레이드",
+        "./start",
+        "./start stop",
         "./start.sh",
         "start.command",
         "Tauric API Key",

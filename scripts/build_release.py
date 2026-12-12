@@ -18,7 +18,14 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("darwin-arm64",)
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)
 ENGINE = Path("engine/dist-bin/tradingagents-web-engine")
-EXECUTABLES = {Path("start.sh"), Path("start.command"), Path("scripts/ensure_engine.sh"), ENGINE}
+EXECUTABLES = {
+    Path("start"),
+    Path("start.sh"),
+    Path("start.command"),
+    Path("scripts/ensure_engine.sh"),
+    Path("scripts/launcher.py"),
+    ENGINE,
+}
 TOP_LEVEL_FILES = (
     "VERSION",
     "README.md",
@@ -29,9 +36,11 @@ TOP_LEVEL_FILES = (
     "SECURITY.md",
     "docs/report-contract-v1.md",
     "requirements.lock",
+    "start",
     "start.sh",
     "start.command",
     "scripts/ensure_engine.sh",
+    "scripts/launcher.py",
 )
 TREE_ROOTS = (
     "app/tradingagents_web",

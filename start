@@ -1,0 +1,25 @@
+#!/bin/sh
+# Copyright 2026 TradingAgents Web contributors
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+
+ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+find_python() {
+    for candidate in python3.11 python3; do
+        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c \
+            'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if ! PYTHON=$(find_python); then
+    printf '%s\n' 'Python 3.11을 찾지 못했습니다.' >&2
+    printf '%s\n' 'README의 Python 설치/업그레이드 안내를 따른 뒤 다시 실행하세요.' >&2
+    exit 1
+fi
+
+exec "$PYTHON" "$ROOT_DIR/scripts/launcher.py" "$@"
