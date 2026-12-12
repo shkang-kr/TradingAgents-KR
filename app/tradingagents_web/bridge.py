@@ -227,7 +227,7 @@ def _validate_known_event(event: dict[str, Any]) -> None:
             raise BridgeError("출처 이벤트가 올바르지 않습니다")
         if "report" in event:
             try:
-                validate_structured_report(event["report"], sources=sources)
+                event["report"] = validate_structured_report(event["report"], sources=sources)
             except ReportContractError as error:
                 raise BridgeError("구조화 보고서가 올바르지 않습니다") from error
     elif event_type in {"turn.started", "model.text.delta", "model.reasoning.delta"}:
