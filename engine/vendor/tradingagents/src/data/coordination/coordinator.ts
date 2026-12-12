@@ -124,13 +124,8 @@ export class ProviderRequestCoordinator {
           if (admission.kind === "deadline") return outcome("deadline_exceeded", metrics);
           if (admission.kind === "queue_full") return outcome("provider_unavailable", metrics);
           if (admission.kind === "reserved") {
-            if (admission.wouldWait)
-              emit({
-                state: admission.wouldWait === "cooldown" ? "waiting_cooldown" : "waiting_quota",
-                attempt: attempts + 1,
-                ...(admission.waitMs === undefined ? {} : { waitMs: admission.waitMs }),
-                code: admission.wouldWait === "cooldown" ? "cooldown" : "quota",
-              });
+            // Observe mode records the reservation and cooldown/window state privately, but does
+            // not report a user-facing wait because it never delays this request.
             admitted = true;
             break;
           }
@@ -162,6 +157,12 @@ export class ProviderRequestCoordinator {
       } finally {
         if (!admitted) await this.store.removeTicket(ticket.id, this.policy).catch(() => {});
       }
+
+      // Admission writes the slot while holding the short shared-state lock. Recheck as close as
+      // possible to the physical attempt so a cancellation or deadline does not start network I/O.
+      if (request.scope.signal?.aborted) return outcome("cancelled", metrics);
+      const admittedDeadline = this.deadlineResult(callerDeadline, this.runtime.clock.wallNow());
+      if (admittedDeadline) return outcome(admittedDeadline, metrics);
 
       attempts += 1;
       metrics.attempts = attempts;
@@ -203,6 +204,7 @@ export class ProviderRequestCoordinator {
         return outcome("provider_unavailable", metrics, result);
       if (this.runtime.clock.wallNow() + this.policy.requestTimeoutMs > callerDeadline)
         return outcome("deadline_exceeded", metrics, result);
+      await cancelSupersededResponse(result);
       retrying = true;
       emit({ state: "retry_wait", attempt: attempts, code: "rate_limited" });
     }
@@ -256,6 +258,11 @@ export class ProviderRequestCoordinator {
     if (retrying) metrics.retryWaitMs += elapsed;
     return !request.scope.signal?.aborted;
   }
+}
+
+async function cancelSupersededResponse<T>(result: AttemptResult<T>): Promise<void> {
+  if (result.ok || !(result.error instanceof Response)) return;
+  await result.error.body?.cancel().catch(() => undefined);
 }
 
 function rateLimited<T>(result: AttemptResult<T>): boolean {

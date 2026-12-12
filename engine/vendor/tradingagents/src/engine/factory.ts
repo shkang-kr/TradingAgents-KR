@@ -34,6 +34,7 @@ import { CAPABILITY_LABELS, type KeyFix, type Providers, route } from "../data/r
 import { ROUTES } from "../data/routes.js";
 import { TauricApplications } from "../data/tauric/applications.js";
 import { TauricClient } from "../data/tauric/client.js";
+import { TAURIC_BASE_URL } from "../data/tauric/transport.js";
 import { tauricProvider } from "../data/tauric/provider.js";
 import { yahooProvider } from "../data/yahoo/provider.js";
 import { ChatGPTAuth } from "../models/chatgpt-auth.js";
@@ -300,7 +301,7 @@ function tauricCoordinator(
   if (!settings.tauricKey || !settings.dataDir) return undefined;
   const configured = settings.dataCoordination ?? defaultCoordinationPolicy();
   if (configured.mode === "off") return undefined;
-  const origin = settings.tauricOrigin ?? "https://api.tauric.ai";
+  const origin = settings.tauricOrigin ?? TAURIC_BASE_URL;
   return resolveTauricQuotaIdentity({
     dataDir: settings.dataDir,
     origin,

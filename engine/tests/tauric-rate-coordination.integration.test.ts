@@ -9,6 +9,7 @@ import {
   emptyCoordinationMetrics,
   providerRequestCoordinator,
   withCoordinationContext,
+  type CoordinationContext,
   type CoordinationEvent,
 } from "../vendor/tradingagents/src/data/coordination/index.js";
 import { DataError } from "../vendor/tradingagents/src/data/errors.js";
@@ -152,6 +153,53 @@ describe("Tauric physical request coordination", () => {
     expect(metrics.attempts).toBe(2);
     expect(metrics.cooldownWaitMs).toBeGreaterThan(0);
     expect(events.some((event) => event.state === "retry_wait")).toBe(true);
+  });
+
+  test("preserves the worst non-success result across several physical reads", async () => {
+    let calls = 0;
+    const baseUrl = fakeServer(() => {
+      calls += 1;
+      return calls === 1
+        ? Response.json(
+            { error: { code: "rate_limit_exceeded", message: "limited", retry: "later" } },
+            { status: 429, headers: { "Retry-After": "0" } },
+          )
+        : Response.json(account);
+    });
+    const dataDir = await temp();
+    const coordinator = providerRequestCoordinator({
+      dataDir,
+      identity: { provider: "tauric", opaqueId: "f".repeat(32), scope: "account" },
+      policy: {
+        mode: "observe",
+        targetRequestsPerMinute: 1,
+        windowMs: 1_000,
+        minSpacingMs: 0,
+        maxRetries: 2,
+        requiredMaxWaitMs: 5_000,
+        optionalMaxWaitMs: 2_000,
+        retryMaxElapsedMs: 5_000,
+        queueCapacity: 256,
+        requestTimeoutMs: 500,
+      },
+    });
+    const applications = new TauricApplications({
+      apiKey: "fixture-tauric-secret",
+      application: "tradingagents",
+      baseUrl,
+      coordinator,
+    });
+    const coordination: CoordinationContext = {
+      scope: { lane: "main", deadlineAt: Date.now() + 4_000 },
+      metrics: emptyCoordinationMetrics(),
+    };
+    await withCoordinationContext(coordination, async () => {
+      await expect(applications.account()).rejects.toBeInstanceOf(DataError);
+      await applications.account();
+    });
+    expect(calls).toBe(2);
+    expect(coordination.terminalResult).toBe("final_failure");
+    expect(coordination.metrics.attempts).toBe(2);
   });
 
   test("retries read-only quotes POST with an identical fresh body", async () => {

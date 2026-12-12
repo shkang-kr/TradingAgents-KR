@@ -476,6 +476,37 @@ describe("cooldown, retry, cancellation, and deadlines", () => {
     expect(classifyIdempotency("POST", "/v1/orders")).toBe("unsafe");
   });
 
+  test("cancels a superseded 429 response body before retrying", async () => {
+    const dataDir = await temp();
+    const clock = new FakeClock();
+    const coordinator = new ProviderRequestCoordinator({
+      dataDir,
+      identity,
+      policy: policy({ targetRequestsPerMinute: 50, minSpacingMs: 0 }),
+      runtime: { clock, random: () => 0 },
+    });
+    let attempts = 0;
+    let bodyCancelled = false;
+    const outcome = await coordinator.dispatch(request("cancel-body"), async () => {
+      attempts += 1;
+      if (attempts > 1) return { ok: true as const, value: "recovered" };
+      const body = new ReadableStream({
+        cancel() {
+          bodyCancelled = true;
+        },
+      });
+      return {
+        ok: false as const,
+        status: 429,
+        headers: { "Retry-After": "0" },
+        error: new Response(body, { status: 429 }),
+      };
+    });
+    expect(outcome.terminalResult).toBe("success");
+    expect(attempts).toBe(2);
+    expect(bodyCancelled).toBe(true);
+  });
+
   test("returns provider_unavailable after the final Tauric retry for caller fallback", async () => {
     const dataDir = await temp();
     const clock = new FakeClock();
@@ -545,6 +576,35 @@ describe("cooldown, retry, cancellation, and deadlines", () => {
       expect(calls).toBe(waitState === "retry" ? 1 : 0);
     });
   }
+
+  test("rechecks cancellation after admission before starting the attempt", async () => {
+    const dataDir = await temp();
+    const clock = new FakeClock();
+    const coordinator = new ProviderRequestCoordinator({
+      dataDir,
+      identity,
+      policy: policy(),
+      runtime: { clock, random: () => 0 },
+    });
+    const abort = new AbortController();
+    const admit = coordinator.store.admit.bind(coordinator.store);
+    coordinator.store.admit = async (ticket, configured) => {
+      const admission = await admit(ticket, configured);
+      abort.abort();
+      return admission;
+    };
+    let attempts = 0;
+    const outcome = await coordinator.dispatch(
+      { ...request("post-admission-cancel"), scope: { lane: "post-admission-cancel", signal: abort.signal } },
+      async () => {
+        attempts += 1;
+        return { ok: true as const, value: 1 };
+      },
+    );
+    expect(outcome.terminalResult).toBe("cancelled");
+    expect(outcome.metrics.attempts).toBe(0);
+    expect(attempts).toBe(0);
+  });
 
   test("refuses an attempt without a full request timeout before the deadline", async () => {
     const dataDir = await temp();
@@ -648,6 +708,57 @@ describe("safe modes and bounded configuration", () => {
     expect(clock.sleeps).toHaveLength(0);
     expect(events.some((event) => event.state === "retry_wait")).toBe(false);
     expect((await observe.store.inspect())?.dispatches).toHaveLength(1);
+  });
+
+  test("exposes real enforce waits but suppresses observe-only would-wait events", async () => {
+    const observeDir = await temp();
+    const observeClock = new FakeClock();
+    const observe = new ProviderRequestCoordinator({
+      dataDir: observeDir,
+      identity,
+      policy: policy({ mode: "observe", targetRequestsPerMinute: 1, minSpacingMs: 0 }),
+      runtime: { clock: observeClock, random: () => 0 },
+    });
+    await successfulDispatch(observe, "observe-first", [], observeClock);
+    const observeEvents: CoordinationEvent[] = [];
+    await observe.dispatch(
+      { ...request("observe-second"), onState: (event) => observeEvents.push(event) },
+      async () => ({ ok: true as const, value: 2 }),
+    );
+    expect(observeClock.sleeps).toHaveLength(0);
+    expect(observeEvents.some((event) =>
+      event.state === "waiting_quota" || event.state === "waiting_cooldown"
+    )).toBe(false);
+    expect((await observe.store.inspect())?.reservations).toBe(2);
+    await observe.dispatch(request("observe-rate-limit"), async () => ({
+      ok: false as const,
+      status: 429,
+      headers: { "Retry-After": "10" },
+    }));
+    const observeCooldownEvents: CoordinationEvent[] = [];
+    await observe.dispatch(
+      { ...request("observe-after-rate-limit"), onState: (event) => observeCooldownEvents.push(event) },
+      async () => ({ ok: true as const, value: 3 }),
+    );
+    expect(observeCooldownEvents.some((event) => event.state === "waiting_cooldown")).toBe(false);
+    expect((await observe.store.inspect())?.reservations).toBe(4);
+
+    const enforceDir = await temp();
+    const enforceClock = new FakeClock();
+    const enforce = new ProviderRequestCoordinator({
+      dataDir: enforceDir,
+      identity,
+      policy: policy({ mode: "enforce", targetRequestsPerMinute: 1, minSpacingMs: 0 }),
+      runtime: { clock: enforceClock, random: () => 0 },
+    });
+    await successfulDispatch(enforce, "enforce-first", [], enforceClock);
+    const enforceEvents: CoordinationEvent[] = [];
+    await enforce.dispatch(
+      { ...request("enforce-second"), onState: (event) => enforceEvents.push(event) },
+      async () => ({ ok: true as const, value: 2 }),
+    );
+    expect(enforceClock.sleeps).toContain(60_001);
+    expect(enforceEvents.some((event) => event.state === "waiting_quota")).toBe(true);
   });
 
   test("off is a true kill switch and observe records without pacing", async () => {

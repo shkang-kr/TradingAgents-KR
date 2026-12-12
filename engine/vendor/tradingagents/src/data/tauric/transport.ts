@@ -20,6 +20,7 @@ import {
   classifyIdempotency,
   currentCoordinationContext,
   type ProviderRequestCoordinator,
+  type TerminalResult,
 } from "../coordination/index.js";
 import { DataError, type DataErrorDetails, type DataErrorKind } from "../errors.js";
 import applicationsPinned from "./applications.openapi.json" with { type: "json" };
@@ -134,7 +135,7 @@ export class TauricTransport {
           ({ signal }) => send(signal),
         );
         if (context) {
-          context.terminalResult = result.terminalResult;
+          context.terminalResult = worseTerminalResult(context.terminalResult, result.terminalResult);
           context.metrics.attempts += result.metrics.attempts;
           context.metrics.queueWaitMs += result.metrics.queueWaitMs;
           context.metrics.quotaWaitMs += result.metrics.quotaWaitMs;
@@ -304,6 +305,22 @@ async function rateLimitCode(response: { json(): Promise<unknown> }): Promise<st
   } catch {
     return undefined;
   }
+}
+
+const TERMINAL_SEVERITY: Record<TerminalResult, number> = {
+  success: 0,
+  provider_unavailable: 1,
+  final_failure: 2,
+  deadline_exceeded: 3,
+  cancelled: 4,
+};
+
+function worseTerminalResult(
+  current: TerminalResult | undefined,
+  next: TerminalResult,
+): TerminalResult {
+  if (current === undefined || TERMINAL_SEVERITY[next] > TERMINAL_SEVERITY[current]) return next;
+  return current;
 }
 
 type ErrorCode = components["schemas"]["Error"]["code"] | ApplicationComponents["schemas"]["Error"]["code"];
