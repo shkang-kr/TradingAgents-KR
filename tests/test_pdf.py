@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import io
+import re
 import time
 import warnings
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 from fake_engine import FixtureEngine, structured_report_fixture
 from fastapi.testclient import TestClient
+from live_failure_fixture import live_failure_fixture
 from pypdf import PdfReader
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.pdf import ReportContent, build_report_pdf
@@ -246,29 +248,55 @@ def test_pdf_renders_cited_metadata_once() -> None:
         build_report_pdf(unsupported, include_cover=False, include_approved_scope=False)
 
 
-def test_pdf_keeps_format_c_summary_first_and_explicit_empty_states() -> None:
-    content = _content("comprehensive")
-    report = copy.deepcopy(content.report)
-    report["sections"]["executive_summary"] = [
-        {"text": "확인되지 않음: 수치 근거가 확인되지 않음", "unavailable": True}
-    ]
-    for name in report["sections"]:
-        if name != "executive_summary":
-            report["sections"][name] = [{"text": f"{name} 확인", "unavailable": False}]
-    without_sources = ReportContent(
-        question=content.question,
-        model=content.model,
-        analysis_type=content.analysis_type,
-        created_at=content.created_at,
-        approved_scope=content.approved_scope,
-        revisions=content.revisions,
-        report=report,
-        sources=[],
+def test_pdf_keeps_captured_format_c_payload_citations_and_sources() -> None:
+    fixture = live_failure_fixture()
+    content = ReportContent(
+        question="최근 이자율 상승에도 AMZN 보유가 적절한지 분석",
+        model="openai.gpt-5",
+        analysis_type=fixture["analysis_type"],
+        created_at=datetime(2026, 12, 12, tzinfo=UTC),
+        approved_scope=[step["text"] for step in fixture["plan_transitions"][0]["steps"]],
+        revisions=[],
+        report=fixture["normalized_report"],
+        sources=fixture["sources"],
     )
-    _, text = _pdf_text(build_report_pdf(without_sources, include_cover=False, include_approved_scope=False))
-    assert text.index("핵심 요약") < text.index("기업과 사업 모델")
+    _, text = _pdf_text(build_report_pdf(content, include_cover=False, include_approved_scope=False))
+    section_titles = [
+        "핵심 요약",
+        "기업과 사업 모델",
+        "산업 및 경쟁 구도",
+        "실적 및 재무 상태",
+        "밸류에이션",
+        "가격 및 기술적 분석",
+        "촉매와 위험",
+        "모니터링 지표",
+        "Sources",
+    ]
+    section_lines = [line.strip() for line in text.splitlines()]
+    assert [section_lines.index(title) for title in section_titles] == sorted(
+        section_lines.index(title) for title in section_titles
+    )
+    summary = fixture["normalized_report"]["sections"]["executive_summary"]
     assert "확인되지 않음: 수치 근거가 확인되지 않음" in text
-    assert "출처 없음" in text
+    assert "AWS 매출은 전년 동기 대비 39% 증가" in text
+    assert len(summary) == 5
+    report_text = text.split("Sources", 1)[0]
+    pdf_citations = {
+        int(number)
+        for group in re.findall(r"\[([0-9, ]+)\]", report_text)
+        for number in group.split(",")
+    }
+    fixture_citations = {
+        int(number)
+        for items in fixture["normalized_report"]["sections"].values()
+        for item in items
+        for group in re.findall(r"\[([0-9, ]+)\]", item.get("text", ""))
+        for number in group.split(",")
+    }
+    assert pdf_citations == fixture_citations == set(range(1, 16))
+    source_text = text.split("Sources", 1)[1]
+    assert {int(number) for number in re.findall(r"\[(\d+)\]", source_text)} == set(range(1, 16))
+    assert all(source["label"] in source_text.replace("\n", "") for source in fixture["sources"])
 
 
 def test_pdf_preferences_unavailable_fields_and_missing_glyph_replacement() -> None:

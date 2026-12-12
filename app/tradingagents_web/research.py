@@ -284,6 +284,8 @@ class ResearchManager:
             )
             research.engine_session = session
             if phase == "approve":
+                if failed:
+                    raise BridgeError("승인된 분석이 실패하거나 취소되었습니다")
                 if held_completion is None or held_report is None or held_answer is None:
                     raise BridgeError("승인된 분석에 구조화 보고서가 없습니다")
                 if open_tools or open_agents:

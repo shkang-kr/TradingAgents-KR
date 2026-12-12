@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import threading
 from datetime import UTC, datetime
 from typing import Any
@@ -74,8 +75,11 @@ class FixtureEngine:
         self.tool_args = {"symbol": "NVDA"}
         self.omit_approval_completion = False
         self.omit_agent_completion = False
+        self.omit_tool_completion = False
         self.leave_plan_pending = False
         self.duplicate_approval_completion = False
+        self.fail_after_approval_completion = False
+        self.live_failure_fixture: dict[str, Any] | None = None
         self.settle_gate: threading.Event | None = None
         self.completion_sent = threading.Event()
 
@@ -104,16 +108,20 @@ class FixtureEngine:
         await on_event(self._event(current_session, turn, {"type": "turn.started", "question": question, "mode": mode}))
         if phase in {"plan", "revise"}:
             prefix = "수정된 범위" if phase == "revise" else "질문 범위"
+            if self.live_failure_fixture is not None and phase == "plan":
+                plan_steps = copy.deepcopy(self.live_failure_fixture["plan_transitions"][0]["steps"])
+            else:
+                plan_steps = [
+                    {"text": f"{prefix}: {question}", "status": "pending"},
+                    {"text": "미국 시장 자료와 기업 공시 종합", "status": "pending"},
+                ]
             await on_event(
                 self._event(
                     current_session,
                     turn,
                     {
                         "type": "plan.updated",
-                        "steps": [
-                            {"text": f"{prefix}: {question}", "status": "pending"},
-                            {"text": "미국 시장 자료와 기업 공시 종합", "status": "pending"},
-                        ],
+                        "steps": plan_steps,
                     },
                 )
             )
@@ -132,9 +140,25 @@ class FixtureEngine:
         else:
             if self.omit_approval_completion:
                 return current_session
+            live_fixture = self.live_failure_fixture
             report_date = self.report_dates[min(self.approval_count, len(self.report_dates) - 1)]
             self.approval_count += 1
-            report = structured_report_fixture(analysis_type, model["model"], report_date)
+            if live_fixture is None:
+                report = structured_report_fixture(analysis_type, model["model"], report_date)
+                sources = [
+                    {
+                        "n": 1,
+                        "id": "e1",
+                        "tool": "market_data",
+                        "label": "NVDA <script>alert(1)</script>",
+                        "subject": "NVDA-SUBJECT",
+                        "source": "javascript:alert(1)",
+                        "asOf": "2026-01-02",
+                    }
+                ]
+            else:
+                report = copy.deepcopy(live_fixture["normalized_report"])
+                sources = copy.deepcopy(live_fixture["sources"])
             if self.invalid_report_format:
                 report["format"] = []
             await on_event(
@@ -150,6 +174,17 @@ class FixtureEngine:
                     },
                 )
             )
+            if live_fixture is not None:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "plan.updated",
+                            "steps": copy.deepcopy(live_fixture["plan_transitions"][1]["steps"]),
+                        },
+                    )
+                )
             await on_event(
                 self._event(
                     current_session,
@@ -164,83 +199,111 @@ class FixtureEngine:
                     },
                 )
             )
-            await on_event(
-                self._event(
-                    current_session,
-                    turn,
+            if not self.omit_tool_completion:
+                tool_event = (
                     {
+                        "type": "tool.failed",
+                        "call": "call-1",
+                        "error": {"kind": "fixture", "message": "captured tool failure"},
+                    }
+                    if live_fixture is not None
+                    else {
                         "type": "tool.completed",
                         "call": "call-1",
                         "summary": self.tool_summary,
                         "chars": 20,
                         "source": "fixture",
                         "evidence": "e1",
-                    },
+                    }
                 )
-            )
-            await on_event(
-                self._event(
-                    current_session,
-                    turn,
-                    {
-                        "type": "plan.updated",
-                        "steps": [
-                            {
-                                "text": text,
-                                "status": ("active" if index == 0 else "pending")
-                                if self.leave_plan_pending
-                                else "done",
-                            }
-                            for index, text in enumerate(
-                                (
-                                    "질문 범위 분석",
-                                    "미국 시장 자료와 기업 공시 종합",
-                                )
-                            )
-                        ],
-                    },
-                )
-            )
-            if not self.omit_agent_completion:
+                await on_event(self._event(current_session, turn, tool_event))
+            if live_fixture is None:
                 await on_event(
                     self._event(
                         current_session,
                         turn,
-                        {"type": "agent.completed", "report": "fixture analysis complete"},
+                        {
+                            "type": "plan.updated",
+                            "steps": [
+                                {
+                                    "text": text,
+                                    "status": ("active" if index == 0 else "pending")
+                                    if self.leave_plan_pending
+                                    else "done",
+                                }
+                                for index, text in enumerate(
+                                    (
+                                        "질문 범위 분석",
+                                        "미국 시장 자료와 기업 공시 종합",
+                                    )
+                                )
+                            ],
+                        },
                     )
                 )
-            await on_event(
-                self._event(
-                    current_session,
-                    turn,
-                    {
-                        "type": "turn.completed",
-                        "answer": (
-                            "기업: NVIDIA <img src=x onerror=alert(1)>\n"
-                            "티커: NVDA\n핵심 지표\n- 검증 지표: 100 [1]\n"
-                            "투자 의견\n- 한국어 투자 의견입니다. <script>alert(1)</script> [1]"
-                            if analysis_type == "report"
-                            else "기업: NVIDIA <img src=x onerror=alert(1)>\n"
-                            "티커: NVDA\n요약\n- 한국어 종합 분석 요약입니다. "
-                            "<script>alert(1)</script> [1]"
-                        ),
-                        "report": report,
-                        "sources": [
-                            {
-                                "n": 1,
-                                "id": "e1",
-                                "tool": "market_data",
-                                "label": "NVDA <script>alert(1)</script>",
-                                "subject": "NVDA-SUBJECT",
-                                "source": "javascript:alert(1)",
-                                "asOf": "2026-01-02",
-                            }
-                        ],
-                        "usage": {"inputTokens": 2, "outputTokens": 2},
-                        "durationMs": 2,
-                    },
+                if not self.omit_agent_completion:
+                    await on_event(
+                        self._event(
+                            current_session,
+                            turn,
+                            {"type": "agent.completed", "report": "fixture analysis complete"},
+                        )
+                    )
+            else:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {"type": "notice", "code": "cap_steps", "level": "warn"},
+                    )
                 )
-            )
+                await on_event(
+                    self._event(current_session, turn, {"type": "agent.capped", "cap": "steps"})
+                )
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "plan.updated",
+                            "steps": copy.deepcopy(live_fixture["plan_transitions"][2]["steps"]),
+                        },
+                    )
+                )
+            completion = {
+                "type": "turn.completed",
+                "answer": (
+                    "캡처된 종합 분석 보고서입니다."
+                    if live_fixture is not None
+                    else (
+                        "기업: NVIDIA <img src=x onerror=alert(1)>\n"
+                        "티커: NVDA\n핵심 지표\n- 검증 지표: 100 [1]\n"
+                        "투자 의견\n- 한국어 투자 의견입니다. <script>alert(1)</script> [1]"
+                        if analysis_type == "report"
+                        else "기업: NVIDIA <img src=x onerror=alert(1)>\n"
+                        "티커: NVDA\n요약\n- 한국어 종합 분석 요약입니다. "
+                        "<script>alert(1)</script> [1]"
+                    )
+                ),
+                "report": report,
+                "sources": sources,
+                "usage": {"inputTokens": 2, "outputTokens": 2},
+                "durationMs": 2,
+            }
+            await on_event(self._event(current_session, turn, completion))
+            if self.duplicate_approval_completion:
+                await on_event(self._event(current_session, turn, copy.deepcopy(completion)))
+            if self.fail_after_approval_completion:
+                await on_event(
+                    self._event(
+                        current_session,
+                        turn,
+                        {
+                            "type": "turn.failed",
+                            "error": {"kind": "fixture", "message": "late terminal failure"},
+                        },
+                    )
+                )
             self.completion_sent.set()
             if self.settle_gate is not None:
                 await asyncio.to_thread(self.settle_gate.wait)

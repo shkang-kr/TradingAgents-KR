@@ -5,6 +5,7 @@ import asyncio
 import copy
 import io
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 from fake_engine import FixtureEngine, structured_report_fixture
 from fastapi.testclient import TestClient
+from live_failure_fixture import live_failure_fixture
 from pypdf import PdfReader
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError, validate_event_envelope
@@ -328,6 +330,122 @@ def test_dangling_agent_activity_blocks_report_readiness(monkeypatch, tmp_path: 
         events = stream_payloads(client, research_id, after=cursor)
         assert not any(item.get("event", {}).get("type") == "turn.completed" for item in events)
         assert not any(item.get("state") == "ready_for_followup" for item in events)
+
+
+def test_dangling_tool_activity_blocks_report_readiness(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.omit_tool_completion = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        research = client.app.state.research_manager.researches[research_id]
+        cursor = research.events[-1].id
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "error")
+        assert research.report is None
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        events = stream_payloads(client, research_id, after=cursor)
+        assert not any(item.get("event", {}).get("type") == "turn.completed" for item in events)
+        assert not any(item.get("state") == "ready_for_followup" for item in events)
+
+
+def test_duplicate_approval_completion_blocks_report_readiness(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.duplicate_approval_completion = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        research = client.app.state.research_manager.researches[research_id]
+        cursor = research.events[-1].id
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "error")
+        assert research.report is None
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        events = stream_payloads(client, research_id, after=cursor)
+        assert not any(item.get("event", {}).get("type") == "turn.completed" for item in events)
+        assert not any(item.get("state") == "ready_for_followup" for item in events)
+
+
+def test_completion_followed_by_failure_never_exposes_report(monkeypatch, tmp_path: Path) -> None:
+    engine = FixtureEngine()
+    engine.fail_after_approval_completion = True
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        research = client.app.state.research_manager.researches[research_id]
+        cursor = research.events[-1].id
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "error")
+        assert research.report is None
+        assert research.answer is None
+        assert research.sources == []
+        assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+        events = stream_payloads(client, research_id, after=cursor)
+        assert any(item.get("event", {}).get("type") == "turn.failed" for item in events)
+        assert not any(item.get("event", {}).get("type") == "turn.completed" for item in events)
+        assert not any(item.get("state") == "ready_for_followup" for item in events)
+
+
+def test_captured_failure_fixture_replays_through_api_and_pdf(monkeypatch, tmp_path: Path) -> None:
+    fixture = live_failure_fixture()
+    engine = FixtureEngine()
+    engine.live_failure_fixture = fixture
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client, analysis_type=fixture["analysis_type"])
+        wait_for_state(client, research_id, "awaiting_approval")
+        client.post(f"/api/research/{research_id}/approve", headers=HEADERS)
+        wait_for_state(client, research_id, "ready_for_followup")
+
+        research = client.app.state.research_manager.researches[research_id]
+        assert research.report == fixture["normalized_report"]
+        assert research.sources == fixture["sources"]
+        events = stream_payloads(client, research_id)
+        plan_statuses = [
+            [step["status"] for step in item["event"]["steps"]]
+            for item in events
+            if item.get("event", {}).get("type") == "plan.updated"
+        ]
+        assert plan_statuses == [
+            [step["status"] for step in transition["steps"]]
+            for transition in fixture["plan_transitions"]
+        ]
+        approval_events = [
+            item["event"] for item in events
+            if item.get("event", {}).get("type") in {
+                "plan.updated", "notice", "agent.capped", "turn.completed"
+            }
+        ]
+        final_plan_index = max(
+            index for index, event in enumerate(approval_events)
+            if event["type"] == "plan.updated" and all(
+                step["status"] == "done" for step in event["steps"]
+            )
+        )
+        completion_index = next(
+            index for index, event in enumerate(approval_events)
+            if event["type"] == "turn.completed" and "report" in event
+        )
+        assert final_plan_index < completion_index
+        assert any(event["type"] == "notice" and event.get("code") == "cap_steps" for event in approval_events)
+        assert any(event["type"] == "agent.capped" for event in approval_events)
+        final = events[-1]
+        assert final["state"] == "ready_for_followup"
+        assert [step["status"] for step in final["plan_steps"]] == ["done"] * 6
+        assert {item["status"] for item in final["activity"]} == {"failed", "capped"}
+
+        response = client.get(f"/api/research/{research_id}/pdf")
+        assert response.status_code == 200
+        pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(response.content)).pages)
+        summary = fixture["normalized_report"]["sections"]["executive_summary"]
+        assert "핵심 요약" in pdf_text
+        assert summary[0]["text"] in pdf_text
+        assert "AWS 매출은 전년 동기 대비 39% 증가" in pdf_text
+        assert len(re.findall(r"\[([0-9, ]+)\]", pdf_text.split("Sources", 1)[0])) > 0
+        assert all(f"[{source['n']}]" in pdf_text for source in fixture["sources"])
 
 
 def test_progress_events_replace_lone_surrogates_and_replay_valid_unicode(monkeypatch, tmp_path: Path) -> None:

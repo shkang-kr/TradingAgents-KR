@@ -1,6 +1,7 @@
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
 
+import re
 import socket
 import threading
 import time
@@ -11,6 +12,7 @@ import pytest
 import tradingagents_web.app as app_module
 import uvicorn
 from fake_engine import FixtureEngine, structured_report_fixture
+from live_failure_fixture import live_failure_fixture
 from playwright.sync_api import sync_playwright
 from tradingagents_web.app import create_app
 from tradingagents_web.bridge import BridgeError
@@ -401,13 +403,22 @@ def test_replayed_completion_renders_without_approval_start_event(live_server) -
 
 
 def test_captured_progress_and_unavailable_states_remain_visible(live_server) -> None:
-    report = structured_report_fixture("comprehensive", "openai.gpt-5")
-    report["sections"]["executive_summary"] = [
-        {"text": "확인되지 않음: 수치 근거가 확인되지 않음", "unavailable": True}
-    ]
-    plan_steps = [
-        {"text": "완료된 단계", "status": "done"},
-        {"text": "완료를 확인하지 못한 단계", "status": "skipped", "reason": "완료 확인되지 않음"},
+    fixture = live_failure_fixture()
+    report = fixture["normalized_report"]
+    plan_transitions = fixture["plan_transitions"]
+    activity = [
+        {
+            "kind": "tool",
+            "id": "call-1",
+            "status": "failed",
+            "event": {"type": "tool.failed", "call": "call-1", "name": "quote", "args": {"symbol": "AMZN"}},
+        },
+        {
+            "kind": "agent",
+            "id": "run-1",
+            "status": "capped",
+            "event": {"type": "agent.capped", "agent": "main", "cap": "steps"},
+        },
     ]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -416,30 +427,58 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
         page.evaluate(
             """payload => {
               beginWorkspace("캡처 회귀", "comprehensive");
+              handleEvent({event: {type: "plan.updated", steps: payload.planTransitions[0].steps}});
               handleEvent({type: "web.state", state: "running", phase: "approve"});
               handleEvent({run: "run-1", event: {type: "agent.started", agent: "main"}});
+              handleEvent({event: {type: "plan.updated", steps: payload.planTransitions[1].steps}});
               handleEvent({event: {type: "tool.called", call: "call-1", name: "quote", args: {symbol: "AMZN"}}});
               handleEvent({event: {type: "tool.failed", call: "call-1", error: {message: "hidden"}}});
-              handleEvent({run: "run-1", event: {type: "agent.capped", cap: "steps"}});
-              handleEvent({event: {type: "plan.updated", steps: payload.planSteps}});
+              handleEvent({event: {type: "notice", code: "cap_steps", level: "warn"}});
+              handleEvent({run: "run-1", event: {type: "agent.capped", agent: "main", cap: "steps"}});
+              handleEvent({event: {type: "plan.updated", steps: payload.planTransitions[2].steps}});
+              handleEvent({event: {type: "turn.completed", report: payload.report, sources: payload.sources}});
               handleEvent({
                 type: "web.state", state: "ready_for_followup", phase: "approve",
-                report: payload.report, sources: [], plan_steps: payload.planSteps
+                report: payload.report, sources: payload.sources,
+                plan_steps: payload.planTransitions[2].steps, activity: payload.activity
               });
             }""",
-            {"report": report, "planSteps": plan_steps},
+            {
+                "report": report,
+                "sources": fixture["sources"],
+                "planTransitions": plan_transitions,
+                "activity": activity,
+            },
         )
         assert page.locator("#progress-panel").is_visible()
-        assert page.locator("#progress-plan-list li[data-status='done']").count() == 1
-        assert page.locator("#progress-plan-list li[data-status='skipped']").count() == 1
-        assert "건너뜀 · 완료 확인되지 않음" in page.locator("#progress-plan-list").text_content()
+        assert page.locator("#progress-plan-list li[data-status='done']").count() == 6
         assert page.locator("#progress-list li.failed").count() == 1
         assert page.locator("#progress-list li.capped").count() == 1
+        assert page.locator("#report-body [data-section]").first.get_attribute("data-section") == "executive_summary"
         summary = page.locator("[data-section='executive_summary']")
         assert summary.is_visible()
         assert summary.locator("h3").text_content() == "핵심 요약"
-        assert "확인되지 않음: 수치 근거가 확인되지 않음" in summary.text_content()
-        assert page.locator("#source-list").text_content() == "출처 없음"
+        assert summary.locator("li").count() == 5
+        summary_items = summary.locator("li").all_text_contents()
+        assert summary_items[0] == "확인되지 않음: 수치 근거가 확인되지 않음"
+        assert "AWS 매출은 전년 동기 대비 39% 증가" in summary_items[1]
+        for section_name, count in fixture["expected"]["item_counts"].items():
+            assert page.locator(f"[data-section='{section_name}'] li").count() == count
+        assert page.locator("#source-list li").count() == 15
+        browser_citations = {
+            int(number)
+            for group in re.findall(r"\[([0-9, ]+)\]", page.locator("#report-sections").text_content())
+            for number in group.split(",")
+        }
+        fixture_citations = {
+            int(number)
+            for items in report["sections"].values()
+            for item in items
+            for group in re.findall(r"\[([0-9, ]+)\]", item.get("text", ""))
+            for number in group.split(",")
+        }
+        assert browser_citations == fixture_citations
+        assert browser_citations == set(range(1, 16))
         browser.close()
 
 

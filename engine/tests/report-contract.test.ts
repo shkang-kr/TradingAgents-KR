@@ -34,6 +34,7 @@ describe("schema-v1 report contract", () => {
       injected,
     );
     expect(report.format).toBe("C");
+    expect(report.sections).toEqual(capturedFixture.normalized_report.sections);
     expect(Object.keys(report.sections)).toEqual(capturedFixture.expected.section_order);
     if (report.format !== "C") throw new Error("expected Format C fixture");
     expect(report.sections.executive_summary[0]?.text).toBe(
