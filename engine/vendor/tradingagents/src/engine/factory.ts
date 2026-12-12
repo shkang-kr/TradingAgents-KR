@@ -20,6 +20,13 @@ import {
 } from "../contracts/index.js";
 import { DEFAULT_LIMITS, type Limits, MODEL, SYNC } from "../contracts/limits.js";
 import type { Capability, DailyBars, PriceHistory } from "../data/capabilities.js";
+import {
+  defaultCoordinationPolicy,
+  providerRequestCoordinator,
+  resolveTauricQuotaIdentity,
+  type CoordinationPolicy,
+  type ProviderRequestCoordinator,
+} from "../data/coordination/index.js";
 import { DataError } from "../data/errors.js";
 import { PolymarketClient } from "../data/polymarket/client.js";
 import { polymarketProvider } from "../data/polymarket/provider.js";
@@ -60,6 +67,8 @@ type EngineSettings = {
   secrets?: readonly string[];
   /** Where notes, decisions and lessons are kept across sessions; no memory when unset. */
   dataDir?: string;
+  /** Same-host Tauric pacing and retry policy. */
+  dataCoordination?: CoordinationPolicy;
   /** The session to continue, and where it left off. */
   session?: string;
   restore?: RestoredState;
@@ -263,9 +272,10 @@ export function createEngine(settings: EngineSettings): Engine {
 
 /** The providers a setup has: Tauric with a key; Yahoo and Polymarket need none. */
 export function dataProviders(
-  settings: Pick<EngineSettings, "tauricKey" | "fetch">,
+  settings: Pick<EngineSettings, "tauricKey" | "fetch" | "dataDir" | "dataCoordination">,
   clock: Clock = () => new Date(),
 ): Providers {
+  const coordinator = tauricCoordinator(settings);
   return {
     ...(settings.tauricKey
       ? {
@@ -273,6 +283,7 @@ export function dataProviders(
             new TauricClient({
               apiKey: settings.tauricKey,
               ...(settings.fetch ? { fetch: settings.fetch } : {}),
+              ...(coordinator ? { coordinator } : {}),
             }),
           ),
         }
@@ -280,6 +291,30 @@ export function dataProviders(
     yahoo: yahooProvider({ now: clock, ...(settings.fetch ? { fetch: settings.fetch } : {}) }),
     polymarket: polymarketProvider(new PolymarketClient(settings.fetch ?? fetch)),
   };
+}
+
+/** One process registry handle, resolved from private account metadata or a key HMAC. */
+function tauricCoordinator(
+  settings: Pick<EngineSettings, "tauricKey" | "dataDir" | "dataCoordination"> & { tauricOrigin?: string },
+): Promise<ProviderRequestCoordinator> | undefined {
+  if (!settings.tauricKey || !settings.dataDir) return undefined;
+  const configured = settings.dataCoordination ?? defaultCoordinationPolicy();
+  if (configured.mode === "off") return undefined;
+  const origin = settings.tauricOrigin ?? "https://api.tauric.ai";
+  return resolveTauricQuotaIdentity({
+    dataDir: settings.dataDir,
+    origin,
+    rawKey: settings.tauricKey,
+  }).then(({ identity, serverLimit }) => {
+    const effectiveTarget = serverLimit === undefined
+      ? configured.targetRequestsPerMinute
+      : Math.min(configured.targetRequestsPerMinute, Math.max(1, Math.floor(serverLimit * 0.8)));
+    return providerRequestCoordinator({
+      dataDir: settings.dataDir as string,
+      identity,
+      policy: { ...configured, targetRequestsPerMinute: effectiveTarget },
+    });
+  });
 }
 
 /** Daily closes for settling decisions, a listing and its benchmark from one source; final only when it will not revise them. */
@@ -300,11 +335,24 @@ function closesFrom(history: PriceHistory): ClosesSource {
 }
 
 /** Tauric, where sessions are copied when sync is on, under this application's own name. */
-export function tauricSessions(apiKey: string, fetchImpl?: typeof globalThis.fetch): RemoteSessions {
+export function tauricSessions(
+  apiKey: string,
+  fetchImpl?: typeof globalThis.fetch,
+  coordination?: { dataDir: string; policy?: CoordinationPolicy; origin?: string },
+): RemoteSessions {
+  const coordinator = coordination
+    ? tauricCoordinator({
+        tauricKey: apiKey,
+        dataDir: coordination.dataDir,
+        ...(coordination.policy ? { dataCoordination: coordination.policy } : {}),
+        ...(coordination.origin ? { tauricOrigin: coordination.origin } : {}),
+      })
+    : undefined;
   const client = new TauricApplications({
     apiKey,
     application: APP_NAME,
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    ...(coordinator ? { coordinator } : {}),
   });
   return {
     application: APP_NAME,

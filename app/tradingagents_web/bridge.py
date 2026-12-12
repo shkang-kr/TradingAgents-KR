@@ -234,6 +234,22 @@ def _validate_known_event(event: dict[str, Any]) -> None:
         required = "question" if event_type == "turn.started" else "text"
         if not isinstance(event.get(required), str):
             raise BridgeError("텍스트 이벤트가 올바르지 않습니다")
+    elif event_type == "tool.coordination":
+        allowed = {"type", "call", "state", "attempt", "waitMs", "code"}
+        if (
+            set(event) - allowed
+            or not isinstance(event.get("call"), str)
+            or event.get("state") not in {
+                "queued", "waiting_quota", "waiting_cooldown", "in_flight", "retry_wait"
+            }
+            or not _bounded_integer(event.get("attempt"), 0, 4)
+            or ("waitMs" in event and not _bounded_number(event["waitMs"], 0, 600_000))
+            or (
+                "code" in event
+                and event["code"] not in {"quota", "cooldown", "rate_limited", "lock_busy"}
+            )
+        ):
+            raise BridgeError("요청 조정 이벤트가 올바르지 않습니다")
     elif event_type in {"agent.started", "tool.called", "tool.completed"}:
         required = {
             "agent.started": ("agent",),
@@ -242,6 +258,38 @@ def _validate_known_event(event: dict[str, Any]) -> None:
         }[event_type]
         if any(not isinstance(event.get(name), str) for name in required):
             raise BridgeError("진행 이벤트가 올바르지 않습니다")
+        if (
+            event_type == "tool.completed"
+            and (event.get("result", "success") != "success" or not _valid_terminal_metrics(event))
+        ):
+            raise BridgeError("도구 완료 이벤트가 올바르지 않습니다")
+    elif event_type == "tool.failed" and (
+        not isinstance(event.get("call"), str)
+        or event.get("result", "final_failure")
+        not in {"cancelled", "deadline_exceeded", "provider_unavailable", "final_failure"}
+        or not _valid_terminal_metrics(event)
+    ):
+        raise BridgeError("도구 실패 이벤트가 올바르지 않습니다")
+
+
+def _valid_terminal_metrics(event: dict[str, Any]) -> bool:
+    # These are per-tool aggregates across pagination and retries, not one dispatch.
+    return (
+        ("attempts" not in event or _bounded_integer(event["attempts"], 0, 10_000))
+        and ("waitMs" not in event or _bounded_number(event["waitMs"], 0, 86_400_000))
+    )
+
+
+def _bounded_integer(value: Any, minimum: int, maximum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and minimum <= value <= maximum
+
+
+def _bounded_number(value: Any, minimum: float, maximum: float) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and minimum <= value <= maximum
+    )
 
 
 def _valid_source(source: Any) -> bool:

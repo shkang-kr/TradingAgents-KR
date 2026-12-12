@@ -401,6 +401,8 @@ export class Engine {
             evidence: (step, signal) => this.evidence.scope(turn, run, step, signal),
             clock: this.options.now ?? (() => new Date()),
             cacheKey: cacheKeyOf(this.session),
+            run,
+            ...(questionEnds === undefined ? {} : { deadlineAt: questionEnds }),
           },
           this.history,
         );

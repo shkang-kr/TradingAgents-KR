@@ -292,6 +292,20 @@ class ResearchManager:
                     "plan_step_ids": self._active_plan_step_ids(research),
                     "event": dict(event),
                 }
+            elif event_type == "tool.coordination" and isinstance(event.get("call"), str):
+                call = event["call"]
+                previous = research.activity.get(f"tool:{call}", {})
+                previous_event = previous.get("event", {})
+                research.activity[f"tool:{call}"] = {
+                    "kind": "tool",
+                    "id": call,
+                    "status": "active",
+                    "coordination_state": event["state"],
+                    "attempts": max(previous.get("attempts", 0), event.get("attempt", 0)),
+                    "wait_ms": max(previous.get("wait_ms", 0), event.get("waitMs", 0)),
+                    "plan_step_ids": previous.get("plan_step_ids", []),
+                    "event": {**previous_event, **event},
+                }
             elif event_type in {"tool.completed", "tool.failed"} and isinstance(event.get("call"), str):
                 call = event["call"]
                 open_tools.discard(call)
@@ -301,6 +315,12 @@ class ResearchManager:
                     "kind": "tool",
                     "id": call,
                     "status": "done" if event_type == "tool.completed" else "failed",
+                    "coordination_state": previous.get("coordination_state"),
+                    "terminal_result": event.get(
+                        "result", "success" if event_type == "tool.completed" else "final_failure"
+                    ),
+                    "attempts": event.get("attempts", previous.get("attempts", 0)),
+                    "wait_ms": event.get("waitMs", previous.get("wait_ms", 0)),
                     "plan_step_ids": previous.get("plan_step_ids", []),
                     "event": {**previous_event, **event},
                 }

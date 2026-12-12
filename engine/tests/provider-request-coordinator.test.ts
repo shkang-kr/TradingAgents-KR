@@ -9,16 +9,20 @@ import { fileURLToPath } from "node:url";
 import {
   buildQuotaIdentity,
   classifyIdempotency,
+  coordinationRoot,
   defaultCoordinationPolicy,
   parseCoordinationPolicy,
   ProviderRequestCoordinator,
   providerRequestCoordinator,
   rateLimitUntil,
+  resolveTauricQuotaIdentity,
+  saveTauricQuotaMetadata,
   type CoordinationClock,
   type CoordinationEvent,
   type CoordinationPolicy,
   type QuotaIdentity,
 } from "../vendor/tradingagents/src/data/coordination/index.js";
+import { dataProviders } from "../vendor/tradingagents/src/engine/factory.js";
 
 const temporary: string[] = [];
 const identity: QuotaIdentity = { provider: "tauric", opaqueId: "a".repeat(32), scope: "key" };
@@ -315,7 +319,24 @@ describe("identity and state confidentiality", () => {
     expect(account.scope).toBe("account");
     expect(key.scope).toBe("key");
     expect(account.opaqueId).not.toBe(key.opaqueId);
-    const clock = new FakeClock();
+    await saveTauricQuotaMetadata({
+      dataDir,
+      origin,
+      accountId,
+      rawKey,
+      serverLimit: 60,
+    });
+    const matched = await resolveTauricQuotaIdentity({ dataDir, origin, rawKey });
+    const changed = await resolveTauricQuotaIdentity({
+      dataDir,
+      origin,
+      rawKey: "different-fixture-secret-123456",
+    });
+    expect(matched.identity.scope).toBe("account");
+    expect(matched.identity.opaqueId).toBe(account.opaqueId);
+    expect(matched.serverLimit).toBe(60);
+    expect(changed.identity.scope).toBe("key");
+    const clock = new FakeClock(Date.now() + 60_001);
     const events: CoordinationEvent[] = [];
     const coordinator = new ProviderRequestCoordinator({
       dataDir,
@@ -323,6 +344,8 @@ describe("identity and state confidentiality", () => {
       policy: policy(),
       runtime: { clock, random: () => 0 },
     });
+    const seeded = await coordinator.store.inspect();
+    expect((seeded?.cooldownUntil ?? 0) - (seeded?.lastObservedAt ?? 0)).toBe(60_000);
     await coordinator.dispatch(
       {
         method: "GET",
@@ -336,7 +359,15 @@ describe("identity and state confidentiality", () => {
     const files = await walk(dataDir);
     const persisted = (await Promise.all(files.map((path) => fs.readFile(path, "utf8")))).join("\n");
     const captured = JSON.stringify(events);
-    for (const secret of [rawKey, accountId, origin, "fixture question", "/fixture/private-url", "not persisted"])
+    for (const secret of [
+      rawKey,
+      "different-fixture-secret-123456",
+      accountId,
+      origin,
+      "fixture question",
+      "/fixture/private-url",
+      "not persisted",
+    ])
       expect(`${persisted}\n${captured}`).not.toContain(secret);
     for (const path of files) expect((await fs.stat(path)).mode & 0o077).toBe(0);
     for (const path of await directories(dataDir)) expect((await fs.stat(path)).mode & 0o077).toBe(0);
@@ -379,6 +410,37 @@ describe("cooldown, retry, cancellation, and deadlines", () => {
     expect(rateLimitUntil({ "X-RateLimit-Reset": String(now / 1_000 + 5) }, now)).toBe(now + 5_000);
     expect(rateLimitUntil({ "Retry-After": "secret", "RateLimit-Reset": "999999999999" }, now)).toBeUndefined();
   });
+
+  for (const retryAfter of ["3600", "86400"] as const) {
+    test(`bounds coordination events for a valid ${retryAfter}s Retry-After`, async () => {
+      const dataDir = await temp();
+      const clock = new FakeClock();
+      const coordinator = new ProviderRequestCoordinator({
+        dataDir,
+        identity,
+        policy: policy({
+          targetRequestsPerMinute: 50,
+          minSpacingMs: 0,
+          requiredMaxWaitMs: 100,
+          retryMaxElapsedMs: 1_000,
+        }),
+        runtime: { clock, random: () => 0 },
+      });
+      const events: CoordinationEvent[] = [];
+      const result = await coordinator.dispatch(
+        { ...request(`long-${retryAfter}`), onState: (event) => events.push(event) },
+        async () => ({
+          ok: false as const,
+          status: 429,
+          headers: { "Retry-After": retryAfter },
+        }),
+      );
+      expect(result.terminalResult).toBe("provider_unavailable");
+      expect(result.metrics.attempts).toBe(1);
+      expect(events.some((event) => event.state === "waiting_cooldown")).toBe(true);
+      expect(events.every((event) => event.waitMs === undefined || event.waitMs <= 100)).toBe(true);
+    });
+  }
 
   test("retries only idempotent reads, at most twice, with a fresh slot per attempt", async () => {
     const dataDir = await temp();
@@ -549,6 +611,43 @@ describe("safe modes and bounded configuration", () => {
     expect(blocked.terminalResult).toBe("provider_unavailable");
     expect(blockedAttempts).toBe(0);
     expect(clock.sleeps).toHaveLength(0);
+  });
+
+  test("off factory path creates no coordination state requirement", async () => {
+    const dataDir = await temp();
+    const providers = dataProviders({
+      tauricKey: "fixture-secret-key-12345678",
+      dataDir,
+      dataCoordination: policy({ mode: "off" }),
+    });
+    expect(providers.tauric).toBeDefined();
+    await expect(fs.stat(coordinationRoot(dataDir))).rejects.toHaveProperty("code", "ENOENT");
+  });
+
+  test("observe records a 429 without delaying or retrying the upstream request", async () => {
+    const dataDir = await temp();
+    const clock = new FakeClock();
+    const observe = new ProviderRequestCoordinator({
+      dataDir,
+      identity,
+      policy: policy({ mode: "observe", targetRequestsPerMinute: 1, minSpacingMs: 1_250 }),
+      runtime: { clock, random: () => 0 },
+    });
+    const events: CoordinationEvent[] = [];
+    let attempts = 0;
+    const result = await observe.dispatch(
+      { ...request("observe-rate"), onState: (event) => events.push(event) },
+      async () => {
+        attempts += 1;
+        return { ok: false as const, status: 429, headers: { "Retry-After": "60" } };
+      },
+    );
+    expect(result.terminalResult).toBe("final_failure");
+    expect(result.result).toHaveProperty("status", 429);
+    expect(attempts).toBe(1);
+    expect(clock.sleeps).toHaveLength(0);
+    expect(events.some((event) => event.state === "retry_wait")).toBe(false);
+    expect((await observe.store.inspect())?.dispatches).toHaveLength(1);
   });
 
   test("off is a true kill switch and observe records without pacing", async () => {

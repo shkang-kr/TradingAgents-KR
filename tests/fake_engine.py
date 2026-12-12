@@ -350,17 +350,37 @@ class FixtureEngine:
                     },
                 )
             )
+            await on_event(
+                self._event(
+                    current_session,
+                    turn,
+                    {
+                        "type": "tool.coordination",
+                        "call": "call-1",
+                        "state": "waiting_quota",
+                        "attempt": 1,
+                        "waitMs": 1250,
+                        "code": "quota",
+                    },
+                )
+            )
             if not self.omit_tool_completion:
                 tool_event = (
                     {
                         "type": "tool.failed",
                         "call": "call-1",
+                        "result": "final_failure",
+                        "attempts": 1,
+                        "waitMs": 1250,
                         "error": {"kind": "fixture", "message": "captured tool failure"},
                     }
                     if live_fixture is not None or self.mixed_plan_outcomes
                     else {
                         "type": "tool.completed",
                         "call": "call-1",
+                        "result": "success",
+                        "attempts": 2,
+                        "waitMs": 1500,
                         "summary": self.tool_summary,
                         "chars": 20,
                         "source": "fixture",

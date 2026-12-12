@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to carry provider coordination context.
 /**
  * What a tool is to the agent loop: a name and description the model reads, an input schema the
  * model's arguments are checked against, and a function the engine runs in a context it sets.
@@ -20,6 +21,8 @@ export type ToolContext = {
   evidence?: EvidenceScope;
   /** The id of the call being run, so what it starts (an agent's run) can say which call started it. */
   call?: string;
+  /** Internal request scope; never shown to the model or provider. */
+  coordination?: { run: string; agent: string; deadlineAt?: number };
 };
 
 /** Where a result came from and what it describes, recorded with it. */

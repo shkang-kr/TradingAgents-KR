@@ -27,9 +27,13 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     assert "TradingAgents v1.0.2" in notice
     assert "Nanum Gothic" in notice
     expected_modified = {
+        "engine/vendor/tradingagents/src/agents/loop.ts",
         "engine/vendor/tradingagents/src/agents/prompts.ts",
+        "engine/vendor/tradingagents/src/cli/main.tsx",
+        "engine/vendor/tradingagents/src/cli/subcommands.ts",
         "engine/vendor/tradingagents/src/cli/transcript-state.ts",
         "engine/vendor/tradingagents/src/contracts/citations.ts",
+        "engine/vendor/tradingagents/src/contracts/events.ts",
         "engine/vendor/tradingagents/src/config/credentials.ts",
         "engine/vendor/tradingagents/src/config/env.ts",
         "engine/vendor/tradingagents/src/config/settings.ts",
@@ -41,11 +45,14 @@ def test_license_pairs_and_attribution_are_complete() -> None:
         "engine/vendor/tradingagents/src/data/coordination/policies.ts",
         "engine/vendor/tradingagents/src/data/coordination/store.ts",
         "engine/vendor/tradingagents/src/data/coordination/types.ts",
+        "engine/vendor/tradingagents/src/data/tauric/transport.ts",
+        "engine/vendor/tradingagents/src/engine/delegation.ts",
         "engine/vendor/tradingagents/src/engine/engine.ts",
         "engine/vendor/tradingagents/src/engine/factory.ts",
         "engine/vendor/tradingagents/src/models/openai-compatible.ts",
         "engine/vendor/tradingagents/src/models/providers.ts",
         "engine/vendor/tradingagents/src/tools/evidence-store.ts",
+        "engine/vendor/tradingagents/src/tools/tool.ts",
     }
     listed_modified = {
         line.removeprefix("- ")
@@ -125,6 +132,10 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "sessions",
         "비정상 종료로 남은 세션",
         "Bun 1.4.5",
+        "Tauric 요청 조정",
+        "정확한 60초 구간당 최대 48회",
+        "TRADINGAGENTS_PROVIDER_COORDINATION=enforce|observe|off",
+        "다른 컴퓨터나 다른 Tauric 클라이언트를 제어하지 못합니다",
     )
     for phrase in required:
         assert phrase in readme

@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to coordinate physical Tauric requests.
 /**
  * The transport both Tauric clients share. Tauric publishes two documents: the data API, and the
  * applications API (accounts and application storage). One transport sends each request with the key
@@ -15,6 +16,11 @@ import createClient, { type Client } from "openapi-fetch";
 import { message, USER_AGENT } from "../../contracts/index.js";
 import { ANSWER_BYTES, CALLS, REQUEST_MS } from "../../contracts/limits.js";
 import { bounded } from "../bounded.js";
+import {
+  classifyIdempotency,
+  currentCoordinationContext,
+  type ProviderRequestCoordinator,
+} from "../coordination/index.js";
 import { DataError, type DataErrorDetails, type DataErrorKind } from "../errors.js";
 import applicationsPinned from "./applications.openapi.json" with { type: "json" };
 import type { components as ApplicationComponents } from "./applications.schema.generated.js";
@@ -42,25 +48,107 @@ export type TransportOptions = {
   apiKey: string;
   baseUrl?: string;
   fetch?: typeof globalThis.fetch;
+  /** Same-process and same-host pacing shared by every Tauric client. */
+  coordinator?: ProviderRequestCoordinator | Promise<ProviderRequestCoordinator>;
 };
 
 export class TauricTransport {
   private readonly apiKey: string;
   private readonly options: Parameters<typeof createClient>[0];
 
-  constructor({ apiKey, baseUrl = TAURIC_BASE_URL, fetch = globalThis.fetch }: TransportOptions) {
+  constructor({
+    apiKey,
+    baseUrl = TAURIC_BASE_URL,
+    fetch = globalThis.fetch,
+    coordinator,
+  }: TransportOptions) {
     if (!apiKey) throw new DataError("not_configured", "No Tauric API key is set.", { source: SOURCE });
     this.apiKey = apiKey;
+    // Identity resolution is lazy from the caller's perspective. Attach a handler immediately so an
+    // unsafe/corrupt private metadata failure stays fail-closed at the first request, not as an
+    // unhandled rejection before that request awaits the same promise.
+    if (coordinator) void Promise.resolve(coordinator).catch(() => undefined);
     this.options = {
       baseUrl: baseUrl.replace(/\/+$/, ""),
       headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": USER_AGENT },
       // The caller's signal (on the request) and the client's own timeout, whichever ends first. A
-      // range bounds the content it asks for; an error's answer has the general bound.
+      // range bounds the content it asks for; an error's answer has the general bound. Coordination
+      // records its slot immediately before this physical fetch, including pagination and retries.
       fetch: async (request: Request) => {
-        const response = await fetch(request, {
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_MS.tauric)]),
-        });
-        return this.bounded(response, response.ok ? rangeBytes(request.headers.get("Range")) : undefined);
+        // A Request body is single-use. Keep one untouched template and clone it for every physical
+        // attempt so the allowlisted read-only POST can be retried with the exact same body.
+        const template = request.clone();
+        const send = async (signal?: AbortSignal) => {
+          try {
+            const response = await fetch(template.clone() as Parameters<typeof fetch>[0], {
+              signal: AbortSignal.any([
+                request.signal,
+                ...(signal ? [signal] : []),
+                AbortSignal.timeout(REQUEST_MS.tauric),
+              ]),
+            });
+            const answer = this.bounded(
+              response,
+              response.ok ? rangeBytes(request.headers.get("Range")) : undefined,
+            );
+            const code = response.ok ? undefined : await rateLimitCode(answer.clone());
+            return response.status === 429 || code === "rate_limit_exceeded"
+              ? {
+                  ok: false as const,
+                  status: response.status,
+                  headers: response.headers,
+                  ...(code ? { code } : {}),
+                  error: answer,
+                }
+              : {
+                  ok: true as const,
+                  value: answer,
+                  status: response.status,
+                  headers: response.headers,
+                };
+          } catch (error) {
+            return { ok: false as const, error };
+          }
+        };
+        if (!coordinator) {
+          const result = await send();
+          if (result.ok) return result.value;
+          if (result.error instanceof Response)
+            return result.error as Awaited<ReturnType<typeof fetch>>;
+          throw result.error;
+        }
+        const active = await coordinator;
+        const context = currentCoordinationContext();
+        const url = new URL(request.url);
+        const result = await active.dispatch(
+          {
+            method: request.method,
+            path: url.pathname,
+            idempotency: classifyIdempotency(request.method, url.pathname),
+            scope: context?.scope ?? {
+              lane: "tauric-background",
+              deadlineAt: Date.now() + active.policy.requiredMaxWaitMs + REQUEST_MS.tauric,
+            },
+            ...(context?.onState ? { onState: context.onState } : {}),
+          },
+          ({ signal }) => send(signal),
+        );
+        if (context) {
+          context.terminalResult = result.terminalResult;
+          context.metrics.attempts += result.metrics.attempts;
+          context.metrics.queueWaitMs += result.metrics.queueWaitMs;
+          context.metrics.quotaWaitMs += result.metrics.quotaWaitMs;
+          context.metrics.cooldownWaitMs += result.metrics.cooldownWaitMs;
+          context.metrics.retryWaitMs += result.metrics.retryWaitMs;
+        }
+        if (result.result?.ok) return result.result.value;
+        if (result.result?.error instanceof Response)
+          return result.result.error as Awaited<ReturnType<typeof fetch>>;
+        throw result.result?.error ?? new DataError(
+          "unavailable",
+          "Tauric could not be reached while waiting for provider capacity.",
+          { source: SOURCE, code: `coordination_${result.terminalResult}` },
+        );
       },
     };
   }
@@ -204,6 +292,19 @@ export class TauricTransport {
 
 type RetryAdvice = NonNullable<DataErrorDetails["retry"]>;
 const RETRY_ADVICE = new Set<string>(["later", "never", "change_request"] satisfies RetryAdvice[]);
+
+/** Read only the bounded, known error code needed to recognize provider throttling. */
+async function rateLimitCode(response: { json(): Promise<unknown> }): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    const envelope = (body as { error?: unknown } | null)?.error;
+    if (!envelope || typeof envelope !== "object") return undefined;
+    const code = (envelope as { code?: unknown }).code;
+    return typeof code === "string" && code === "rate_limit_exceeded" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 type ErrorCode = components["schemas"]["Error"]["code"] | ApplicationComponents["schemas"]["Error"]["code"];
 

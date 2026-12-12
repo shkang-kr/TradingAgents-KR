@@ -21,6 +21,13 @@ import {
   writeModelCredential,
 } from "../vendor/tradingagents/src/config/credentials.js";
 import { TauricApplications } from "../vendor/tradingagents/src/data/tauric/applications.js";
+import {
+  parseCoordinationPolicy,
+  providerRequestCoordinator,
+  resolveTauricQuotaIdentity,
+  saveTauricQuotaMetadata,
+} from "../vendor/tradingagents/src/data/coordination/index.js";
+import { TAURIC_BASE_URL } from "../vendor/tradingagents/src/data/tauric/transport.js";
 import { selfTestEvents, selfTestTurnEvents } from "./protocol.js";
 import {
   citedSourceNumbers,
@@ -86,6 +93,28 @@ function tauricBase(value: unknown): string | undefined {
   return url.toString();
 }
 
+function coordinationPolicy() {
+  return parseCoordinationPolicy(undefined, process.env.TRADINGAGENTS_PROVIDER_COORDINATION).policy;
+}
+
+function tauricCoordinator(rawKey: string, origin = TAURIC_BASE_URL) {
+  const policy = coordinationPolicy();
+  if (policy.mode === "off") return undefined;
+  const dataDir = appHome();
+  return resolveTauricQuotaIdentity({ dataDir, origin, rawKey }).then(({ identity, serverLimit }) =>
+    providerRequestCoordinator({
+      dataDir,
+      identity,
+      policy: {
+        ...policy,
+        targetRequestsPerMinute: serverLimit === undefined
+          ? policy.targetRequestsPerMinute
+          : Math.min(policy.targetRequestsPerMinute, Math.max(1, Math.floor(serverLimit * 0.8))),
+      },
+    }),
+  );
+}
+
 function safeWrite(value: unknown, secrets: readonly string[] = []): void {
   let output = JSON.stringify(value);
   for (const secret of secrets) if (secret) output = output.replaceAll(secret, "[REDACTED]");
@@ -115,12 +144,23 @@ async function verifyTauric(command: Command): Promise<Json> {
     return { verified: true, status: await credentialStatus() } as Json;
   }
   const baseUrl = tauricBase(command.baseURL);
+  const origin = new URL(baseUrl ?? TAURIC_BASE_URL).origin;
+  const coordinator = tauricCoordinator(secret, origin);
   const client = new TauricApplications({
     apiKey: secret,
     application: "tradingagents",
     ...(baseUrl ? { baseUrl } : {}),
+    ...(coordinator ? { coordinator } : {}),
   });
-  await client.account();
+  const account = await client.account();
+  if (coordinationPolicy().mode !== "off")
+    await saveTauricQuotaMetadata({
+      dataDir: appHome(),
+      origin,
+      accountId: account.id,
+      rawKey: secret,
+      serverLimit: account.rate_limit_per_minute,
+    });
   await writeCredentials(credentialsPath(), { tauric: secret });
   return { verified: true, status: await credentialStatus() } as Json;
 }
@@ -226,6 +266,7 @@ async function runTurn(command: Command): Promise<void> {
       model,
       version: "1.0.2-web",
       dataDir: home,
+      dataCoordination: coordinationPolicy(),
       ...(stored.tauric ? { tauricKey: stored.tauric } : {}),
       secrets: [modelKey, ...(stored.tauric ? [stored.tauric] : [])],
       asks: false,

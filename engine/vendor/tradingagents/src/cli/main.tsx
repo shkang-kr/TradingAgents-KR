@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to share Tauric request coordination.
 /**
  * The command line. Commands that need no model (help, version, key) run without settings;
  * a question needs a configured model. Only the interactive session mounts the terminal UI.
@@ -141,7 +142,14 @@ async function main(argv: string[]): Promise<number> {
     if (saved.sync && saved.tauricKey) {
       try {
         copied =
-          (await download(paths.home, values.resume, tauricSessions(saved.tauricKey))) === "downloaded";
+          (await download(
+            paths.home,
+            values.resume,
+            tauricSessions(saved.tauricKey, undefined, {
+              dataDir: paths.home,
+              policy: saved.dataCoordination,
+            }),
+          )) === "downloaded";
       } catch (error) {
         toErr(
           `${error instanceof SessionError ? error.message : message("sync.copyFailed", { reason: errorText(error) })}\n`,
@@ -244,7 +252,10 @@ async function main(argv: string[]): Promise<number> {
   const liveKeys = [...settings.keys];
   /** How a session on `model` is copied to the Tauric account of `key`, while sync stays on. */
   const syncTo = (key: string, model: ModelRoute): SyncSetup => ({
-    remote: tauricSessions(key),
+    remote: tauricSessions(key, undefined, {
+      dataDir: paths.home,
+      policy: settings.dataCoordination,
+    }),
     metadata: { client: APP_NAME, version: VERSION, model: model.model },
     stillOn: async () => (await loadSettings(process.env, { paths })).sync,
   });
@@ -264,6 +275,7 @@ async function main(argv: string[]): Promise<number> {
           ...(context.output ? { output: context.output } : {}),
         },
         dataDir: paths.home,
+        dataCoordination: chosen.dataCoordination,
         chatgptAuthPath: paths.chatgptAuth,
         secrets: liveKeys,
         // A question the agent asks needs a person to answer it: none is there in a headless run.

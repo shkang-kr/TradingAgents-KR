@@ -117,8 +117,9 @@ export class SharedCoordinationStore {
         now + policy.windowMs,
         oldest === undefined ? 0 : oldest + policy.windowMs + 1,
       );
-      const base = Math.max(state.cooldownUntil, headerUntil ?? localRelease);
-      state.cooldownUntil = base + Math.max(0, Math.min(500, jitterMs));
+      const candidate = headerUntil ?? localRelease;
+      if (candidate > state.cooldownUntil)
+        state.cooldownUntil = candidate + Math.max(0, Math.min(500, jitterMs));
       return state.cooldownUntil;
     });
     return transaction.busy ? { busy: true } : { busy: false, until: transaction.value };

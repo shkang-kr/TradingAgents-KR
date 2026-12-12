@@ -12,6 +12,13 @@ describe("deterministic bridge self-test", () => {
     expect(events.length).toBeGreaterThan(12);
     for (const event of events) expect(parseEnvelope(event).ok).toBe(true);
     expect(events.some((item) => item.event.type === "tool.failed")).toBe(true);
+    expect(events.some((item) => item.event.type === "tool.coordination")).toBe(true);
+    const retried = events.find(
+      (item) => item.event.type === "tool.completed" && item.event.call === "call-1",
+    );
+    expect(retried?.event).toHaveProperty("result", "success");
+    expect(retried?.event).toHaveProperty("attempts", 2);
+    expect(retried?.event).toHaveProperty("waitMs", 250);
     expect(events.some((item) => item.event.type === "agent.capped")).toBe(true);
     const approved = events.find((item) => item.event.type === "turn.completed" && "report" in item.event);
     expect(approved?.event).toHaveProperty("report.schema_version", 2);

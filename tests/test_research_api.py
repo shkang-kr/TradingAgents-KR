@@ -810,3 +810,50 @@ def test_event_envelope_validation_rejects_malformed_known_events() -> None:
     completion["event"]["report"]["format"] = []
     with pytest.raises(BridgeError):
         validate_event_envelope(completion)
+
+
+def test_coordination_event_validation_is_closed_and_bounded() -> None:
+    envelope = {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-01-02T15:04:05.000Z",
+        "session": "fixture-session",
+        "turn": "t1",
+        "event": {
+            "type": "tool.coordination",
+            "call": "call-1",
+            "state": "waiting_cooldown",
+            "attempt": 1,
+            "waitMs": 500,
+            "code": "cooldown",
+        },
+    }
+    assert validate_event_envelope(envelope) is envelope
+    for invalid in (
+        {**envelope["event"], "quotaIdentity": "secret"},
+        {**envelope["event"], "state": "failed"},
+        {**envelope["event"], "attempt": 5},
+        {**envelope["event"], "waitMs": 600_001},
+    ):
+        with pytest.raises(BridgeError):
+            validate_event_envelope({**envelope, "event": invalid})
+
+    completed = {
+        **envelope,
+        "event": {
+            "type": "tool.completed",
+            "call": "call-1",
+            "summary": "재시도 후 완료",
+            "result": "success",
+            "attempts": 2,
+            "waitMs": 500,
+        },
+    }
+    completed["event"].update(attempts=25, waitMs=1_200_000)
+    assert validate_event_envelope(completed) is completed
+    completed["event"]["attempts"] = 10_001
+    with pytest.raises(BridgeError):
+        validate_event_envelope(completed)
+    completed["event"].update(result="final_failure", attempts=2, waitMs=500)
+    with pytest.raises(BridgeError):
+        validate_event_envelope(completed)

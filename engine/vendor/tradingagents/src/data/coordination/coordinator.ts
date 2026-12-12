@@ -85,10 +85,18 @@ export class ProviderRequestCoordinator {
     };
 
     const emit = (event: CoordinationEvent) => {
-      const key = `${event.state}\0${event.attempt}\0${event.code ?? ""}`;
+      const waitMs = event.waitMs === undefined
+        ? undefined
+        : Math.round(Math.max(0, Math.min(
+            event.waitMs,
+            Math.max(0, remainingWait()),
+            Math.max(this.policy.requiredMaxWaitMs, this.policy.optionalMaxWaitMs),
+          )));
+      const bounded = waitMs === undefined ? event : { ...event, waitMs };
+      const key = `${bounded.state}\0${bounded.attempt}\0${bounded.code ?? ""}`;
       if (key === lastEvent) return;
       lastEvent = key;
-      request.onState?.(event);
+      request.onState?.(bounded);
     };
     emit({ state: "queued", attempt: 0 });
 
@@ -105,6 +113,7 @@ export class ProviderRequestCoordinator {
         return outcome("provider_unavailable", metrics);
 
       const ticket = this.store.newTicket(lane, priority, ticketDeadline);
+      let admitted = false;
       try {
         while (true) {
           if (request.scope.signal?.aborted) return outcome("cancelled", metrics);
@@ -122,6 +131,7 @@ export class ProviderRequestCoordinator {
                 ...(admission.waitMs === undefined ? {} : { waitMs: admission.waitMs }),
                 code: admission.wouldWait === "cooldown" ? "cooldown" : "quota",
               });
+            admitted = true;
             break;
           }
           const state = admission.reason === "cooldown" ? "waiting_cooldown" : "waiting_quota";
@@ -150,12 +160,9 @@ export class ProviderRequestCoordinator {
           return outcome("provider_unavailable", metrics);
         return outcome("provider_unavailable", metrics);
       } finally {
-        await this.store.removeTicket(ticket.id, this.policy).catch(() => {});
+        if (!admitted) await this.store.removeTicket(ticket.id, this.policy).catch(() => {});
       }
 
-      if (request.scope.signal?.aborted) return outcome("cancelled", metrics);
-      if (this.runtime.clock.wallNow() + this.policy.requestTimeoutMs > callerDeadline)
-        return outcome("deadline_exceeded", metrics);
       attempts += 1;
       metrics.attempts = attempts;
       emit({ state: "in_flight", attempt: attempts });
@@ -189,6 +196,7 @@ export class ProviderRequestCoordinator {
         return outcome("provider_unavailable", metrics, result);
       }
 
+      if (this.policy.mode !== "enforce") return outcome("final_failure", metrics, result);
       if (!retryable(request.idempotency) || attempts > this.policy.maxRetries)
         return outcome("provider_unavailable", metrics, result);
       if (this.runtime.clock.monotonicNow() - startedMonotonic >= this.policy.retryMaxElapsedMs)
@@ -205,10 +213,6 @@ export class ProviderRequestCoordinator {
     attempt: (context: AttemptContext) => Promise<AttemptResult<T>>,
     metrics: CoordinationMetrics,
   ): Promise<CoordinationOutcome<T>> {
-    if (request.scope.signal?.aborted) return outcome("cancelled", metrics);
-    const deadline = request.scope.deadlineAt;
-    if (deadline !== undefined && this.runtime.clock.wallNow() + this.policy.requestTimeoutMs > deadline)
-      return outcome("deadline_exceeded", metrics);
     metrics.attempts = 1;
     try {
       const result = await attempt({ attempt: 1, ...(request.scope.signal ? { signal: request.scope.signal } : {}) });

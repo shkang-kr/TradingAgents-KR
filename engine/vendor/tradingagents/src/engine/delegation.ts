@@ -1,5 +1,7 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tauric Research
+// Modified by TradingAgents Web contributors in 2026 to carry provider coordination context.
 /**
  * What a turn adds to the main agent's tools: `run_agent`, which runs one of the turn's agents on a
  * brief, `use_skill`, `update_plan`, and `ask_user` when a person is there to answer. The turn owns its
@@ -234,6 +236,8 @@ export class TurnRuntime {
             evidence: (step, signal) => this.options.evidence.scope(this.options.turn, run, step, signal),
             cacheKey: cacheKeyOf(this.options.session, agentFile.name),
             clock: this.options.clock,
+            run,
+            ...(this.options.questionEnds === undefined ? {} : { deadlineAt: this.options.questionEnds }),
           }),
         );
         this.pending.add(task);

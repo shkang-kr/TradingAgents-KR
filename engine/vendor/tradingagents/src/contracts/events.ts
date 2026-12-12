@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 for additive request coordination events.
 /**
  * The event protocol between the engine and every client (terminal UI, headless JSON, tests).
  *
@@ -95,6 +96,18 @@ const ERROR_KINDS = [
 ] as const;
 
 const id = z.string().min(1);
+const requestPhase = z.enum(["queued", "waiting_quota", "waiting_cooldown", "in_flight", "retry_wait"]);
+const successfulToolResult = z.enum(["success"]);
+const failedToolResult = z.enum([
+  "cancelled",
+  "deadline_exceeded",
+  "provider_unavailable",
+  "final_failure",
+]);
+const coordinationMetrics = {
+  attempts: z.number().int().nonnegative().optional(),
+  waitMs: z.number().nonnegative().optional(),
+};
 const usage = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
@@ -181,8 +194,18 @@ const eventSchemas = [
     kind: z.enum(TOOL_KINDS).optional(),
   }),
   z.object({
+    type: z.literal("tool.coordination"),
+    call: id,
+    state: requestPhase,
+    attempt: z.number().int().nonnegative(),
+    waitMs: z.number().nonnegative().max(600_000).optional(),
+    code: z.enum(["quota", "cooldown", "rate_limited", "lock_busy"]).optional(),
+  }),
+  z.object({
     type: z.literal("tool.completed"),
     call: id,
+    result: successfulToolResult.optional(),
+    ...coordinationMetrics,
     summary: z.string(),
     chars: z.number().int().nonnegative(),
     source: z.string().optional(),
@@ -193,7 +216,13 @@ const eventSchemas = [
     /** What the result holds, a few rows of it for people, when it has any. */
     preview: previewSchema.optional(),
   }),
-  z.object({ type: z.literal("tool.failed"), call: id, error: errorInfo }),
+  z.object({
+    type: z.literal("tool.failed"),
+    call: id,
+    result: failedToolResult.optional(),
+    ...coordinationMetrics,
+    error: errorInfo,
+  }),
   // compaction: earlier turns summarized before the question, ended by exactly one of completed or failed
   // (a cancelled turn ends it with turn.cancelled)
   z.object({ type: z.literal("compaction.started"), turns: z.number().int().positive() }),

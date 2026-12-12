@@ -19,12 +19,16 @@ citation-range normalization, the schema-v2 format A/C raw-claim contract used
 for independent evidence adjudication, stored-model credential binding, and
 owner-private same-host provider request coordination in:
 
+- engine/vendor/tradingagents/src/agents/loop.ts
 - engine/vendor/tradingagents/src/agents/prompts.ts
+- engine/vendor/tradingagents/src/cli/main.tsx
+- engine/vendor/tradingagents/src/cli/subcommands.ts
 - engine/vendor/tradingagents/src/cli/transcript-state.ts
 - engine/vendor/tradingagents/src/config/credentials.ts
 - engine/vendor/tradingagents/src/config/env.ts
 - engine/vendor/tradingagents/src/config/settings.ts
 - engine/vendor/tradingagents/src/contracts/citations.ts
+- engine/vendor/tradingagents/src/contracts/events.ts
 - engine/vendor/tradingagents/src/contracts/limits.ts
 - engine/vendor/tradingagents/src/data/coordination/context.ts
 - engine/vendor/tradingagents/src/data/coordination/coordinator.ts
@@ -33,9 +37,12 @@ owner-private same-host provider request coordination in:
 - engine/vendor/tradingagents/src/data/coordination/policies.ts
 - engine/vendor/tradingagents/src/data/coordination/store.ts
 - engine/vendor/tradingagents/src/data/coordination/types.ts
+- engine/vendor/tradingagents/src/data/tauric/transport.ts
+- engine/vendor/tradingagents/src/engine/delegation.ts
 - engine/vendor/tradingagents/src/engine/engine.ts
 - engine/vendor/tradingagents/src/engine/factory.ts
 - engine/vendor/tradingagents/src/tools/evidence-store.ts
+- engine/vendor/tradingagents/src/tools/tool.ts
 
 The web bridge and composition around that source are original files under
 engine/src and engine/scripts. A readable Apache-2.0 license copy for the

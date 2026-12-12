@@ -59,7 +59,10 @@ const PLAN_STATUS_LABELS = {
   pending: "대기", active: "수행 중", done: "완료", skipped: "건너뜀 · 완료 확인되지 않음"
 };
 const ACTIVITY_STATUS_LABELS = {
-  active: "수행 중", done: "완료", failed: "실패", capped: "제한 도달"
+  active: "수행 중", done: "완료", failed: "실패", capped: "제한 도달",
+  queued: "요청 대기열 등록", waiting_quota: "요청 간격 대기",
+  waiting_cooldown: "공급자 제한 해제 대기", retry_wait: "자료 요청 재시도 대기",
+  in_flight: "자료 요청 중"
 };
 
 const REPORT_SECTIONS = {
@@ -283,6 +286,12 @@ function handleEvent(payload) {
       updateActivity(`tool:${event.call || "unknown"}`, label, "active");
       break;
     }
+    case "tool.coordination": {
+      const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
+      const status = typeof event.state === "string" ? event.state : "active";
+      updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", status);
+      break;
+    }
     case "tool.completed": {
       const label = typeof event.call === "string" ? state.toolLabels.get(event.call) : null;
       updateActivity(`tool:${event.call || "unknown"}`, label || "자료 조회", "done");
@@ -463,7 +472,10 @@ function renderActivitySnapshot(activity) {
   activity.forEach((item) => {
     const event = item && item.event && typeof item.event === "object" ? item.event : {};
     const label = item && item.kind === "agent" ? agentLabel(event.agent) : toolLabel(event);
-    updateActivity(`${item && item.kind}:${item && item.id}`, label, item && item.status);
+    const status = item && item.status === "active" && typeof item.coordination_state === "string"
+      ? item.coordination_state
+      : item && item.status;
+    updateActivity(`${item && item.kind}:${item && item.id}`, label, status);
   });
 }
 

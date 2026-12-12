@@ -9,7 +9,13 @@ export {
   withCoordinationContext,
 } from "./context.js";
 export { ProviderRequestCoordinator, providerRequestCoordinator } from "./coordinator.js";
-export { buildQuotaIdentity, coordinationRoot, type QuotaIdentityInput } from "./identity.js";
+export {
+  buildQuotaIdentity,
+  coordinationRoot,
+  resolveTauricQuotaIdentity,
+  saveTauricQuotaMetadata,
+  type QuotaIdentityInput,
+} from "./identity.js";
 export {
   classifyIdempotency,
   COORDINATION_MODES,

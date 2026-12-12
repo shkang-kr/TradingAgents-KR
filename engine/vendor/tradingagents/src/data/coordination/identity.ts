@@ -9,6 +9,14 @@ import type { QuotaIdentity } from "./types.js";
 
 const SECRET_BYTES = 32;
 const SECRET_FILE = "local-secret";
+const TAURIC_METADATA_FILE = "tauric-account.json";
+
+type TauricQuotaMetadata = {
+  schema: 1;
+  accountOpaqueId: string;
+  keyBinding: string;
+  serverLimit: number;
+};
 
 export type QuotaIdentityInput = {
   dataDir: string;
@@ -47,6 +55,126 @@ export async function buildQuotaIdentity(input: QuotaIdentityInput): Promise<Quo
 
 export function coordinationRoot(dataDir: string): string {
   return join(dataDir, "provider-coordination");
+}
+
+/** Save only opaque, key-bound Tauric account metadata in an owner-private file. */
+export async function saveTauricQuotaMetadata(input: {
+  dataDir: string;
+  origin: string;
+  accountId: string;
+  rawKey: string;
+  serverLimit: number;
+}): Promise<QuotaIdentity> {
+  if (!Number.isInteger(input.serverLimit) || input.serverLimit < 1 || input.serverLimit > 1_000)
+    throw new Error("invalid Tauric account rate limit");
+  const identity = await buildQuotaIdentity({
+    dataDir: input.dataDir,
+    provider: "tauric",
+    origin: input.origin,
+    accountId: input.accountId,
+    rawKey: input.rawKey,
+  });
+  if (!identity.keyBinding) throw new Error("Tauric key binding is unavailable");
+  const metadata: TauricQuotaMetadata = {
+    schema: 1,
+    accountOpaqueId: identity.opaqueId,
+    keyBinding: identity.keyBinding,
+    serverLimit: input.serverLimit,
+  };
+  const metadataPath = join(coordinationRoot(input.dataDir), TAURIC_METADATA_FILE);
+  const previousText = await readPrivate(metadataPath);
+  const previous = previousText === undefined ? undefined : parseTauricMetadata(previousText);
+  if (
+    !previous ||
+    previous.accountOpaqueId !== metadata.accountOpaqueId ||
+    previous.keyBinding !== metadata.keyBinding
+  )
+    await seedAccountCooldown(input.dataDir, metadata.accountOpaqueId);
+  await writePrivate(metadataPath, `${JSON.stringify(metadata)}\n`);
+  return identity;
+}
+
+/** Resolve account scope only when private metadata is bound to the current key. */
+export async function resolveTauricQuotaIdentity(input: {
+  dataDir: string;
+  origin: string;
+  rawKey: string;
+}): Promise<{ identity: QuotaIdentity; serverLimit?: number }> {
+  const keyIdentity = await buildQuotaIdentity({
+    dataDir: input.dataDir,
+    provider: "tauric",
+    origin: input.origin,
+    rawKey: input.rawKey,
+  });
+  const text = await readPrivate(join(coordinationRoot(input.dataDir), TAURIC_METADATA_FILE));
+  if (text === undefined) return { identity: keyIdentity };
+  const metadata = parseTauricMetadata(text);
+  if (metadata.keyBinding !== keyIdentity.opaqueId) return { identity: keyIdentity };
+  return {
+    identity: {
+      provider: "tauric",
+      opaqueId: metadata.accountOpaqueId,
+      scope: "account",
+      keyBinding: metadata.keyBinding,
+    },
+    serverLimit: metadata.serverLimit,
+  };
+}
+
+function parseTauricMetadata(text: string): TauricQuotaMetadata {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("Tauric coordination metadata is invalid");
+  }
+  const metadata = value as Partial<TauricQuotaMetadata> | null;
+  if (
+    !metadata ||
+    typeof metadata !== "object" ||
+    metadata.schema !== 1 ||
+    !/^[a-f0-9]{32}$/.test(String(metadata.accountOpaqueId)) ||
+    !/^[a-f0-9]{32}$/.test(String(metadata.keyBinding)) ||
+    !Number.isInteger(metadata.serverLimit) ||
+    (metadata.serverLimit as number) < 1 ||
+    (metadata.serverLimit as number) > 1_000 ||
+    Object.keys(metadata).some((name) => !["schema", "accountOpaqueId", "keyBinding", "serverLimit"].includes(name))
+  )
+    throw new Error("Tauric coordination metadata is invalid");
+  return metadata as TauricQuotaMetadata;
+}
+
+/** A new account identity starts conservatively so key-scoped traffic is not forgotten. */
+async function seedAccountCooldown(dataDir: string, opaqueId: string): Promise<void> {
+  const directory = join(coordinationRoot(dataDir), "tauric");
+  const statePath = join(directory, `${opaqueId}.json`);
+  const lockPath = join(directory, `${opaqueId}.lock`);
+  const until = Date.now() + 5_000;
+  while (Date.now() <= until) {
+    const lock = await Lock.acquire(lockPath);
+    if (lock instanceof Lock) {
+      try {
+        if (await readPrivate(statePath) !== undefined) return;
+        const now = Date.now();
+        await writePrivate(statePath, `${JSON.stringify({
+          schema: 1,
+          quotaId: opaqueId,
+          lastObservedAt: now,
+          dispatches: [],
+          minNextDispatchAt: 0,
+          cooldownUntil: now + 60_000,
+          tickets: [],
+          processes: [],
+          reservations: 0,
+        })}\n`);
+        return;
+      } finally {
+        await lock.release();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error("Tauric account coordination state is unavailable");
 }
 
 async function localSecret(dataDir: string): Promise<Buffer> {

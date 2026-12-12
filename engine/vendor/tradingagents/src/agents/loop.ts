@@ -1,5 +1,7 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tauric Research
+// Modified by TradingAgents Web contributors in 2026 to emit provider coordination progress.
 /**
  * One agent run: the loop that turns a brief into an answer through model steps and tool calls.
  * The main agent and every sub-agent use it with different specs. It emits bare events; the engine wraps
@@ -28,6 +30,12 @@ import type {
 } from "../contracts/index.js";
 import { addUsage, type ErrorKind, message, NOTICE } from "../contracts/index.js";
 import { CALLS, CONTEXT, MODEL } from "../contracts/limits.js";
+import {
+  emptyCoordinationMetrics,
+  withCoordinationContext,
+  type CoordinationContext,
+  type TerminalResult,
+} from "../data/coordination/index.js";
 import type { EvidenceScope } from "../tools/evidence-store.js";
 import type { CallOutcome, ToolContext, ToolRegistry } from "../tools/index.js";
 import { elideOldest, fitToWindow, type Measured, requestChars } from "./budget.js";
@@ -87,6 +95,9 @@ type AgentDeps = {
   clock?: Clock;
   /** Sent with each of the run's requests, so the provider can serve the repeated prefix from its cache. */
   cacheKey?: string;
+  /** Opaque run identity and the question wall used by physical provider coordination. */
+  run?: string;
+  deadlineAt?: number;
 };
 
 export type AgentOutcome = {
@@ -158,6 +169,10 @@ export async function runAgent(
     timeMs === undefined
       ? 0
       : Math.floor(spec.caps.reserveMs ?? Math.min(deps.finalGraceMs ?? MODEL.finalGraceMs, timeMs / 4));
+  const coordinationDeadline = Math.min(
+    deps.deadlineAt ?? Number.MAX_SAFE_INTEGER,
+    timeMs === undefined ? Number.MAX_SAFE_INTEGER : started + timeMs,
+  );
   const deadline = new AbortController();
   const timer =
     timeMs === undefined
@@ -342,7 +357,16 @@ export async function runAgent(
         role: "assistant",
         parts: result.parts,
       });
-      const { results, ends } = await runCalls(result.calls, new Set(spec.tools), work, deps, step, final);
+      const { results, ends } = await runCalls(
+        result.calls,
+        new Set(spec.tools),
+        work,
+        deps,
+        step,
+        final,
+        spec.name,
+        Number.isSafeInteger(coordinationDeadline) ? coordinationDeadline : undefined,
+      );
       messages.push({ role: "tool", results });
       if (deps.signal.aborted) return end("cancelled", "");
       // A call that hands the conversation to the person ends the run with its closing message.
@@ -531,12 +555,16 @@ async function runCalls(
   deps: AgentDeps,
   step: number,
   capped: boolean,
+  agent: string,
+  deadlineAt?: number,
 ): Promise<{ results: ToolOutcome[]; ends: string[] }> {
   const evidence = deps.evidence?.(step, signal);
+  const run = deps.run ?? agent;
   const context: ToolContext = {
     signal,
     ...(evidence ? { evidence } : {}),
     ...(deps.clock ? { clock: deps.clock } : {}),
+    coordination: { run, agent, ...(deadlineAt === undefined ? {} : { deadlineAt }) },
   };
   for (const call of calls) {
     const kind = deps.registry.kindOf(call.name);
@@ -559,6 +587,23 @@ async function runCalls(
       truncated: false,
       failure: "failed",
     });
+    const coordination: CoordinationContext = {
+      scope: {
+        lane: `${run}\0${agent}`,
+        signal,
+        ...(deadlineAt === undefined ? {} : { deadlineAt }),
+      },
+      metrics: emptyCoordinationMetrics(),
+      onState: (state) =>
+        deps.emit({
+          type: "tool.coordination",
+          call: call.callId,
+          state: state.state,
+          attempt: state.attempt,
+          ...(state.waitMs === undefined ? {} : { waitMs: state.waitMs }),
+          ...(state.code === undefined ? {} : { code: state.code }),
+        }),
+    };
     const outcome =
       index >= CALLS.perStep
         ? notRun(
@@ -567,12 +612,17 @@ async function runCalls(
           )
         : capped && !deps.registry.runsAtCap(call.name)
           ? notRun("Not run: the limit for this question was reached.", message("tool.notRunAtLimit"))
-          : await deps.registry.execute(call, allowed, context);
+          : await withCoordinationContext(coordination, () => deps.registry.execute(call, allowed, context));
+    const waitMs = totalWait(coordination);
+    const terminalResult = terminalResultOf(outcome, coordination.terminalResult, signal);
     deps.emit(
       outcome.failure
         ? {
             type: "tool.failed",
             call: call.callId,
+            result: terminalResult,
+            attempts: coordination.metrics.attempts,
+            waitMs,
             error: {
               kind: outcome.failure,
               message: outcome.summary,
@@ -582,6 +632,9 @@ async function runCalls(
         : {
             type: "tool.completed",
             call: call.callId,
+            result: "success",
+            attempts: coordination.metrics.attempts,
+            waitMs,
             summary: outcome.truncated ? `${outcome.summary} (cut)` : outcome.summary,
             chars: outcome.chars,
             ...(outcome.source ? { source: outcome.source } : {}),
@@ -618,6 +671,21 @@ async function runCalls(
     start = end;
   }
   return { results: outcomes, ends: ends.filter((text) => text !== undefined) };
+}
+
+function totalWait(context: CoordinationContext): number {
+  const metrics = context.metrics;
+  return Math.round(metrics.queueWaitMs + metrics.quotaWaitMs + metrics.cooldownWaitMs);
+}
+
+function terminalResultOf(
+  outcome: CallOutcome,
+  coordinated: TerminalResult | undefined,
+  signal: AbortSignal,
+): Exclude<TerminalResult, "success"> {
+  if (signal.aborted || outcome.failure === "cancelled") return "cancelled";
+  if (coordinated && coordinated !== "success") return coordinated;
+  return "final_failure";
 }
 
 /** Replay data a block sent in pieces: each provider's fields together, the later piece's value winning. */

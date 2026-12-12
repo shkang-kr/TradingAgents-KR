@@ -1,5 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
+// Modified by TradingAgents Web contributors in 2026 to share Tauric request coordination.
 /**
  * The commands besides a question: login, logout, sync, sessions (and deleting one), key and update.
  * Each returns its exit code.
@@ -110,7 +111,12 @@ export async function deleteCommand(id: string | undefined, yes: boolean, paths:
     return EXIT_USAGE;
   }
   const settings = await loadSettings(process.env, { paths });
-  const remote = settings.sync && settings.tauricKey ? tauricSessions(settings.tauricKey) : undefined;
+  const remote = settings.sync && settings.tauricKey
+    ? tauricSessions(settings.tauricKey, undefined, {
+        dataDir: paths.home,
+        policy: settings.dataCoordination,
+      })
+    : undefined;
   if (!yes) {
     if (!process.stdin.isTTY) {
       toErr(`${message("cli.deleteNeedsYes")}\n`);
@@ -141,7 +147,12 @@ export async function sessions(extra: string | undefined, paths: Paths): Promise
     return EXIT_USAGE;
   }
   const settings = await loadSettings(process.env, { paths });
-  const remote = settings.sync && settings.tauricKey ? tauricSessions(settings.tauricKey) : undefined;
+  const remote = settings.sync && settings.tauricKey
+    ? tauricSessions(settings.tauricKey, undefined, {
+        dataDir: paths.home,
+        policy: settings.dataCoordination,
+      })
+    : undefined;
   const { sessions: listed, problem } = await allSessions(paths.home, remote);
   if (problem) toErr(`${message("cli.warning", { problem })}\n`);
   if (!listed.length) return print(message("cli.noSessions"));

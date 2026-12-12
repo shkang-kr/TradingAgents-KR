@@ -555,6 +555,44 @@ def test_captured_progress_and_unavailable_states_remain_visible(live_server) ->
         browser.close()
 
 
+def test_coordination_wait_and_retry_statuses_use_natural_korean(live_server) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(live_server)
+        page.evaluate(
+            """() => {
+              beginWorkspace("조정 상태", "report");
+              handleEvent({type: "web.state", state: "running", phase: "approve"});
+              handleEvent({event: {type: "tool.called", call: "call-1", name: "quote", args: {symbol: "TSLA"}}});
+              handleEvent({event: {type: "tool.coordination", call: "call-1", state: "waiting_quota", attempt: 1}});
+            }"""
+        )
+        row = page.locator("#progress-list li")
+        assert row.locator("strong").text_content() == "요청 간격 대기"
+        page.evaluate(
+            """() => handleEvent({event: {
+              type: "tool.coordination", call: "call-1", state: "waiting_cooldown", attempt: 1
+            }})"""
+        )
+        assert row.locator("strong").text_content() == "공급자 제한 해제 대기"
+        page.evaluate(
+            """() => handleEvent({event: {
+              type: "tool.coordination", call: "call-1", state: "retry_wait", attempt: 1
+            }})"""
+        )
+        assert row.locator("strong").text_content() == "자료 요청 재시도 대기"
+        page.evaluate(
+            """() => handleEvent({event: {
+              type: "tool.completed", call: "call-1", result: "success", attempts: 2, waitMs: 1500,
+              summary: "완료", chars: 2
+            }})"""
+        )
+        assert row.locator("strong").text_content() == "완료"
+        assert page.locator("#progress-list li.failed").count() == 0
+        browser.close()
+
+
 def test_unverified_one_line_summary_only_appears_in_bottom_context(live_server) -> None:
     report = structured_report_fixture("report", "openai.gpt-5")
     report["one_line_summary"].update(
