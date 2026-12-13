@@ -707,6 +707,8 @@ def run_acceptance(source: Path, archive: Path) -> None:
             PATH=f"{hostile_bin}{os.pathsep}{environment['PATH']}",
             HTTPS_PROXY="http://proxy.invalid",
             PIP_INDEX_URL="https://packages.invalid",
+            PYTHONHOME="/tmp/hostile-python-home",
+            PYTHONPATH="/tmp/hostile-python-path",
             TRADINGAGENTS_WEB_HOME=str(state_home),
             TRADINGAGENTS_WEB_ENGINE_SELF_TEST="1",
             TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT="1",

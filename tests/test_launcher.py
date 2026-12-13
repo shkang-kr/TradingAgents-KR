@@ -45,6 +45,7 @@ def test_launchers_are_portable_local_and_executable() -> None:
     assert '["/bin/ps", "-p"' in launcher
     assert 'env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}' in launcher
     assert "/usr/bin/uname -s" in start and "/usr/bin/uname -m" in start
+    assert "python_is_311" in start and "/usr/bin/env -i" in start
     assert "/bin/sleep 0.1" in start
     assert '/usr/bin/open "$URL"' in start
     assert "TRADINGAGENTS_WEB_ENGINE_SELF_TEST" in start
@@ -128,6 +129,8 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
         PATH=f"{fake_bin}{os.pathsep}{environment['PATH']}",
         HTTPS_PROXY="http://proxy.invalid",
         PIP_INDEX_URL="https://packages.invalid",
+        PYTHONHOME="/tmp/hostile-python-home",
+        PYTHONPATH="/tmp/hostile-python-path",
         TRADINGAGENTS_WEB_ENGINE_SELF_TEST="1",
         TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT="1",
         TRADINGAGENTS_WEB_HOME=str(state_home),
@@ -158,6 +161,8 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
         for name in (
             "HTTPS_PROXY",
             "PIP_INDEX_URL",
+            "PYTHONHOME",
+            "PYTHONPATH",
             "TRADINGAGENTS_WEB_ENGINE_SELF_TEST",
             "TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT",
         ):

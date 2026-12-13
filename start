@@ -7,10 +7,18 @@ PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 export PATH
 ROOT_DIR=$(CDPATH='' cd -- "$(/usr/bin/dirname -- "$0")" && pwd)
 
+python_is_311() {
+    /usr/bin/env -i \
+        PATH="$PATH" \
+        HOME="${HOME:-}" \
+        TMPDIR="${TMPDIR:-/tmp}" \
+        LANG="${LANG:-C}" \
+        "$1" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'
+}
+
 find_python() {
     for candidate in python3.11 python3; do
-        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c \
-            'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+        if command -v "$candidate" >/dev/null 2>&1 && python_is_311 "$(command -v "$candidate")"; then
             command -v "$candidate"
             return 0
         fi
@@ -18,8 +26,7 @@ find_python() {
     return 1
 }
 
-if [ -x "$ROOT_DIR/.venv/bin/python" ] && "$ROOT_DIR/.venv/bin/python" -c \
-    'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+if [ -x "$ROOT_DIR/.venv/bin/python" ] && python_is_311 "$ROOT_DIR/.venv/bin/python"; then
     PYTHON="$ROOT_DIR/.venv/bin/python"
 elif ! PYTHON=$(find_python); then
     printf '%s\n' 'Python 3.11을 찾지 못했습니다.' >&2

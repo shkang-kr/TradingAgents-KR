@@ -45,10 +45,18 @@ elif [ "$OS-$ARCH" != 'Darwin-arm64' ]; then
     exit 1
 fi
 
+python_is_311() {
+    /usr/bin/env -i \
+        PATH="$PATH" \
+        HOME="${HOME:-}" \
+        TMPDIR="${TMPDIR:-/tmp}" \
+        LANG="${LANG:-C}" \
+        "$1" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'
+}
+
 find_python() {
     for candidate in python3.11 python3; do
-        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c \
-            'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+        if command -v "$candidate" >/dev/null 2>&1 && python_is_311 "$(command -v "$candidate")"; then
             command -v "$candidate"
             return 0
         fi
