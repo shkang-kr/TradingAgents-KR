@@ -244,8 +244,8 @@ def build_report_pdf(
         leftMargin=15 * mm,
         topMargin=14 * mm,
         bottomMargin=14 * mm,
-        title=f"TradingAgents {deliverable_title}",
-        author="TradingAgents Web",
+        title=f"TradingAgents-KR Web {deliverable_title}",
+        author="TradingAgents-KR Web",
     )
     story: list[Any] = []
     if include_cover:

@@ -95,7 +95,7 @@ ATTEMPT=0
 while [ "$ATTEMPT" -lt 100 ]; do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         wait "$SERVER_PID" || true
-        printf '%s\n' 'TradingAgents Web 서버를 시작하지 못했습니다.' >&2
+        printf '%s\n' 'TradingAgents-KR Web 서버를 시작하지 못했습니다.' >&2
         exit 1
     fi
     if "$PYTHON" -c \
@@ -114,7 +114,7 @@ if [ "$READY" -ne 1 ]; then
 fi
 
 URL='http://127.0.0.1:8765/'
-printf 'TradingAgents Web이 %s 에서 실행 중입니다.\n' "$URL"
+printf 'TradingAgents-KR Web이 %s 에서 실행 중입니다.\n' "$URL"
 printf '%s\n' '종료하려면 Ctrl+C를 누르세요.'
 if [ "${TRADINGAGENTS_WEB_NO_BROWSER:-0}" != '1' ] && [ "${TRADINGAGENTS_WEB_OPEN_BROWSER:-1}" != '0' ]; then
     if [ "$OS" = 'Darwin' ]; then

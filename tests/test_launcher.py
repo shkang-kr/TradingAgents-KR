@@ -42,6 +42,9 @@ def test_launchers_are_portable_local_and_executable() -> None:
     assert "127.0.0.1:8765/health" in start
     assert 'trap on_signal INT TERM HUP' in start
     assert "start_new_session=True" in launcher
+    assert "TradingAgents-KR Web" in launcher
+    assert '"Library" / "Application Support" / "TradingAgents Web"' in launcher
+    assert 'runtime / "tradingagents-web.log"' in launcher
     assert "os.killpg" in launcher
     assert 'host=HOST' in main and 'PORT = 8765' in (ROOT / "app" / "tradingagents_web" / "app.py").read_text()
     assert 'HOST = "127.0.0.1"' in (ROOT / "app" / "tradingagents_web" / "app.py").read_text()

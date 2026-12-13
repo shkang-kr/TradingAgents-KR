@@ -1,6 +1,6 @@
 # 기여 안내
 
-TradingAgents Web에 기여해 주셔서 감사합니다.
+TradingAgents-KR Web에 기여해 주셔서 감사합니다.
 
 ## 개발 환경
 

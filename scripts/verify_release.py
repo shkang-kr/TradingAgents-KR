@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Validate an exact TradingAgents Web release archive and checksum."""
+"""Validate an exact TradingAgents-KR Web release archive and checksum."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from build_release import (
 
 
 def parse_archive(path: Path) -> tuple[str, str]:
-    match = re.fullmatch(r"tradingagents-web-(.+)-(darwin-arm64)\.zip", path.name)
+    match = re.fullmatch(r"tradingagents-kr-web-(.+)-(darwin-arm64)\.zip", path.name)
     if not match:
         raise ValueError("release archive name is invalid")
     return match.group(1), match.group(2)

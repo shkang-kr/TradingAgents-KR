@@ -125,7 +125,7 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     package = json.loads((ROOT / "engine" / "package.json").read_text())
     lock = json.loads((ROOT / "engine" / "package-lock.json").read_text())
     assert package["name"] == "tradingagents-kr-web-engine"
-    assert package["version"] == "0.1.0" == (ROOT / "VERSION").read_text().strip()
+    assert package["version"] == "1.0.0" == (ROOT / "VERSION").read_text().strip()
     assert package["private"] is True
     assert package["description"] == "Private engine bridge for TradingAgents-KR Web"
     assert package["repository"]["url"] == "https://github.com/shkang-kr/TradingAgents-KR.git"
@@ -161,6 +161,9 @@ def test_license_pairs_and_attribution_are_complete() -> None:
 
 def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     readme = (ROOT / "README.md").read_text()
+    assert readme.startswith("# TradingAgents-KR Web v1.0\n")
+    assert "v1.0.0의 공식 지원 환경" in readme
+    assert "tradingagents-kr-web-<버전>-darwin-arm64.zip" in readme
     required = (
         "GitHub Release 압축 파일",
         "Python 설치 또는 업그레이드",
@@ -206,12 +209,19 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "목표치는 분당 1~50회",
         "재시도는 0~3회",
         "다른 컴퓨터나 다른 Tauric 클라이언트를 제어하지 못합니다",
+        "tradingagents-web.log",
+        "tradingagents-web-engine",
+        "X-TradingAgents-Web-Request",
     )
     for phrase in required:
         assert phrase in readme
     assert "Python **3.11**" in readme
     assert "Python **3.11, 3.12, 3.13**" not in readme
     interface = (ROOT / "app" / "tradingagents_web" / "static" / "index.html").read_text()
+    assert "<title>TradingAgents-KR Web</title>" in interface
+    assert 'aria-label="TradingAgents-KR Web 홈">TradingAgents-KR Web</a>' in interface
+    app_source = (ROOT / "app" / "tradingagents_web" / "app.py").read_text()
+    assert 'title="TradingAgents-KR Web"' in app_source
     assert "미국 증권을 심층 분석합니다." in readme
     assert "미국 증권을<br>심층 분석합니다." in interface
     assert "미국 증권을 더 깊게 읽습니다." not in readme + interface

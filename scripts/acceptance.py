@@ -260,7 +260,7 @@ def build_and_verify_clean_source(source: Path, destination: Path) -> Path:
         cwd=destination,
         environment=environment,
     )
-    archives = list((destination / "dist").glob("tradingagents-web-*.zip"))
+    archives = list((destination / "dist").glob("tradingagents-kr-web-*.zip"))
     if len(archives) != 1:
         raise AssertionError("clean source build did not produce exactly one release archive")
     run_checked(

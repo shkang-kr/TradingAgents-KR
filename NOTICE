@@ -1,4 +1,4 @@
-TradingAgents Web
+TradingAgents-KR Web v1.0
 Copyright 2026 TradingAgents Web contributors
 
 Repository lineage and source evidence
@@ -15,7 +15,7 @@ The documented lineage is:
    adaptation and identifies TauricResearch/TradingAgents as upstream.
 3. shkang-kr/TradingAgents-KR. Fetched main content resolved to the same
    ce0aa456419800c29325516f984fc55a9a8f14dd revision.
-4. TradingAgents Web redevelopment in the same shkang-kr repository. Merge
+4. TradingAgents-KR Web redevelopment in the same shkang-kr repository. Merge
    commit b8e903b34b70bf39ed1dcb1cbdfd804b906da43d links the Web work to the
    Korean repository history through its second parent,
    ce0aa456419800c29325516f984fc55a9a8f14dd.

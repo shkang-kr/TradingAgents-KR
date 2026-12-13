@@ -109,7 +109,7 @@ def create_app(
             instance_lock.release()
 
     app = FastAPI(
-        title="TradingAgents Web",
+        title="TradingAgents-KR Web",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,

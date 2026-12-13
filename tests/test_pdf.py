@@ -143,6 +143,9 @@ def test_pdf_download_is_a4_embeds_fonts_and_never_writes_report(monkeypatch, tm
     assert not captured
 
     reader, text = _pdf_text(response.content)
+    assert reader.metadata is not None
+    assert reader.metadata.title == "TradingAgents-KR Web 기업 종합 분석"
+    assert reader.metadata.author == "TradingAgents-KR Web"
     first_page = reader.pages[0]
     assert float(first_page.mediabox.width) == pytest.approx(595.28, abs=0.1)
     assert float(first_page.mediabox.height) == pytest.approx(841.89, abs=0.1)

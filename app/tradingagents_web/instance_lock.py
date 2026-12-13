@@ -45,7 +45,7 @@ class InstanceLock:
             except OSError as error:
                 if error.errno in {errno.EACCES, errno.EAGAIN}:
                     raise InstanceAlreadyRunning(
-                        "another TradingAgents Web instance is already using this state directory"
+                        "another TradingAgents-KR Web instance is already using this state directory"
                     ) from error
                 raise
         except BaseException:

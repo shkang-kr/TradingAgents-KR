@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Build reproducible, target-specific TradingAgents Web release archives."""
+"""Build reproducible, target-specific TradingAgents-KR Web release archives."""
 
 from __future__ import annotations
 
@@ -217,7 +217,7 @@ def release_files(source: Path = ROOT) -> list[Path]:
 
 
 def archive_name(target: str, source: Path = ROOT) -> str:
-    return f"tradingagents-web-{version(source)}-{target}.zip"
+    return f"tradingagents-kr-web-{version(source)}-{target}.zip"
 
 
 def build_archive(target: str, output_dir: Path, source: Path = ROOT) -> Path:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Manage the detached, loopback-only TradingAgents Web launcher."""
+"""Manage the detached, loopback-only TradingAgents-KR Web launcher."""
 
 from __future__ import annotations
 
@@ -175,14 +175,14 @@ def wait_for_health(state: dict[str, object], timeout: float = 120.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not is_owned_process(state):
-            raise LauncherError("TradingAgents Web exited before it became ready")
+            raise LauncherError("TradingAgents-KR Web exited before it became ready")
         try:
             with urllib.request.urlopen(HEALTH_URL, timeout=0.25) as response:
                 if response.status == 200:
                     return
         except OSError:
             time.sleep(0.2)
-    raise LauncherError("TradingAgents Web did not become ready in time")
+    raise LauncherError("TradingAgents-KR Web did not become ready in time")
 
 
 def group_exists(pid: int) -> bool:
@@ -228,7 +228,7 @@ def start(runtime: Path, state_path: Path) -> None:
     state = read_state(state_path)
     if state is not None:
         if is_owned_process(state):
-            raise LauncherError(f"TradingAgents Web is already running (PID {state['pid']})")
+            raise LauncherError(f"TradingAgents-KR Web is already running (PID {state['pid']})")
         remove_stale_state(state_path, state)
     if port_is_open():
         raise LauncherError("port 8765 is in use by a process not owned by this launcher")
@@ -259,7 +259,7 @@ def start(runtime: Path, state_path: Path) -> None:
             except LauncherError:
                 pass
         raise
-    print(f"TradingAgents Web이 {HEALTH_URL.removesuffix('/health')}/ 에서 백그라운드로 실행 중입니다.")
+    print(f"TradingAgents-KR Web이 {HEALTH_URL.removesuffix('/health')}/ 에서 백그라운드로 실행 중입니다.")
     print(f"PID: {process.pid}")
     print(f"로그: {log_path}")
     print("중지: ./start stop")
@@ -270,7 +270,7 @@ def stop(state_path: Path) -> None:
     if state is None:
         if port_is_open():
             raise LauncherError("port 8765 is in use by a process not owned by this launcher")
-        print("TradingAgents Web이 실행 중이 아닙니다.")
+        print("TradingAgents-KR Web이 실행 중이 아닙니다.")
         return
     if not is_owned_process(state):
         remove_stale_state(state_path, state)
@@ -280,19 +280,19 @@ def stop(state_path: Path) -> None:
         return
     pid = int(state["pid"])
     signal_owned_group(state, state_path)
-    print(f"TradingAgents Web을 중지했습니다 (PID {pid}).")
+    print(f"TradingAgents-KR Web을 중지했습니다 (PID {pid}).")
 
 
 def status(state_path: Path) -> None:
     state = read_state(state_path)
     if state is None:
-        print("TradingAgents Web이 실행 중이 아닙니다.")
+        print("TradingAgents-KR Web이 실행 중이 아닙니다.")
         return
     if not is_owned_process(state):
         remove_stale_state(state_path, state)
-        print("오래된 실행 상태를 정리했습니다. TradingAgents Web이 실행 중이 아닙니다.")
+        print("오래된 실행 상태를 정리했습니다. TradingAgents-KR Web이 실행 중이 아닙니다.")
         return
-    print(f"TradingAgents Web이 실행 중입니다 (PID {state['pid']}, {HEALTH_URL.removesuffix('/health')}/).")
+    print(f"TradingAgents-KR Web이 실행 중입니다 (PID {state['pid']}, {HEALTH_URL.removesuffix('/health')}/).")
 
 
 def main() -> None:

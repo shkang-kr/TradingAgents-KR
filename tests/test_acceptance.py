@@ -47,6 +47,7 @@ def test_release_archive_is_reproducible_and_has_exact_manifest(tmp_path: Path) 
     assert evidence["target"] == "darwin-arm64"
     with zipfile.ZipFile(first) as archive:
         names = archive.namelist()
+        assert first.name == "tradingagents-kr-web-1.0.0-darwin-arm64.zip"
         assert sum(name.endswith("/engine/dist-bin/tradingagents-web-engine") for name in names) == 1
         forbidden = (
             "/.agents/",

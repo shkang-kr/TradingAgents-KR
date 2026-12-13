@@ -1,4 +1,4 @@
-# TradingAgents Web
+# TradingAgents-KR Web v1.0
 
 미국 증권을 심층 분석합니다. 종목 또는 자연어 질문과 결과 유형(리포트 또는 종합 분석)을 고르면 TradingAgents가 조사 계획을 먼저 제안합니다. 범위를 수정하고 승인하면 원래 TradingAgents의 에이전트·도구 구조로 분석합니다. 분석이 끝나면 계획 실행과 조사 결과 판정을 대시보드에서 확인하고, 사용자가 보고서 생성 버튼을 누른 뒤 결과와 인용 자료를 한국어 PDF로 받을 수 있습니다.
 
@@ -6,9 +6,9 @@
 
 ## 가장 쉬운 설치: GitHub Release 압축 파일
 
-v0.1.0의 공식 지원 환경은 **macOS Apple Silicon(`darwin-arm64`)**입니다. Intel Mac(`darwin-x64`)과 Linux x64/ARM64는 향후 지원 계획이며, 현재 Release 산출물이나 지원 대상으로 제공하지 않습니다.
+v1.0.0의 공식 지원 환경은 **macOS Apple Silicon(`darwin-arm64`)**입니다. Intel Mac(`darwin-x64`)과 Linux x64/ARM64는 향후 지원 계획이며, 현재 Release 산출물이나 지원 대상으로 제공하지 않습니다.
 
-1. GitHub의 **Releases** 페이지에서 `tradingagents-web-<버전>-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
+1. GitHub의 **Releases** 페이지에서 `tradingagents-kr-web-<버전>-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
 2. 아래 [체크섬 확인](#체크섬-확인)을 수행합니다.
 3. 원하는 폴더에 압축을 풉니다. 프로그램은 압축을 푼 그 자리에서 실행됩니다.
 4. 터미널에서 그 폴더로 이동해 실행합니다.
@@ -84,6 +84,8 @@ PDF는 메모리에서 만들어져 브라우저로 전송됩니다. 애플리�
 
 상태 위치: `~/Library/Application Support/TradingAgents Web`
 
+v1.0은 기존 설치의 상태와 실행 도구를 그대로 사용하기 위해 내부 호환 식별자를 유지합니다. macOS 상태 폴더 `~/Library/Application Support/TradingAgents Web`, 다른 Unix 계열의 XDG 하위 폴더 `tradingagents-web`, 로그 `tradingagents-web.log`, 엔진 실행 파일 `tradingagents-web-engine`, 요청 헤더 `X-TradingAgents-Web-Request`는 제품 표시 이름과 Release 압축 파일 이름이 바뀌어도 변경되지 않습니다.
+
 ## 보안과 개인정보 보호
 
 서버는 고정 주소 **`127.0.0.1:8765`에만** 연결됩니다. 다른 컴퓨터에서 접근하도록 공개하는 옵션은 없습니다. 요청 본문과 API 키를 로그에 기록하지 않으며, 브라우저의 `localStorage`나 `sessionStorage`에도 저장하지 않습니다. 키 파일과 실행 중 필요한 세션 파일은 사용자 전용 상태 폴더에 소유자 전용 권한으로 저장됩니다. 세션 파일에는 질문, 답변, 에이전트 이벤트와 도구 결과가 포함될 수 있으며, 위의 최근 20개 수명 주기에 따라 삭제됩니다. 즉시 지우려면 프로그램을 중지한 뒤 상태 폴더를 삭제하세요.
@@ -134,7 +136,7 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 ### 분석 엔진이 없다고 표시됩니다
 
-macOS Apple Silicon용 Release가 맞는지 확인하세요. v0.1.0은 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
+macOS Apple Silicon용 Release가 맞는지 확인하세요. v1.0.0은 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
 
 ## 소스에서 개발 및 재빌드
 

@@ -45,6 +45,6 @@ jobs:
       - name: Build and verify exact archive
         run: |
           .venv/bin/python scripts/build_release.py --target "${{ matrix.target }}"
-          ARCHIVE="dist/tradingagents-web-$(cat VERSION)-${{ matrix.target }}.zip"
+          ARCHIVE="dist/tradingagents-kr-web-$(cat VERSION)-${{ matrix.target }}.zip"
           .venv/bin/python scripts/verify_release.py "$ARCHIVE"
           .venv/bin/python scripts/acceptance.py --source . --archive "$ARCHIVE"

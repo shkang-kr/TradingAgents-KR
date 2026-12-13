@@ -1,6 +1,6 @@
 {
   "name": "tradingagents-kr-web-engine",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Private engine bridge for TradingAgents-KR Web",
   "license": "Apache-2.0",
