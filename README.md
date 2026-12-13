@@ -166,6 +166,17 @@ Release 아카이브를 현재 플랫폼용으로 재빌드하려면 엔진 컴�
 
 엔진 실행 파일은 현재 플랫폼용으로 소스에서 만들며, Release 아카이브에서는 빌드하지 않습니다.
 
+## 저장소 계보와 출처
+
+이 프로젝트는 새 저장소로 분리하지 않고 [`shkang-kr/TradingAgents-KR`](https://github.com/shkang-kr/TradingAgents-KR) 저장소에서 계속 발전합니다. 확인된 계보는 다음과 같습니다.
+
+1. [`TauricResearch/TradingAgents`](https://github.com/TauricResearch/TradingAgents) v1.0.2, commit `647ae8b7dde9571767a466cae08fe4290ef58f22`. 현재 vendored 소스의 OpenAI Responses API 작업은 후속 commit `f151375bc429f185b7a0015346174935c895df95`로 확인했습니다.
+2. [`malda231125/TradingAgents-KR`](https://github.com/malda231125/TradingAgents-KR)의 한국 시장 적응 revision `ce0aa456419800c29325516f984fc55a9a8f14dd`
+3. `shkang-kr/TradingAgents-KR`에서 같은 revision으로 이어진 한국 저장소 단계
+4. 같은 `shkang-kr/TradingAgents-KR` 저장소에서 진행한 Web 재개발. Merge commit `b8e903b34b70bf39ed1dcb1cbdfd804b906da43d`의 두 번째 부모가 위 한국 revision입니다.
+
+현재 Web 런타임은 Tauric TypeScript 소스를 별도로 vendoring하고 수정합니다. 확인된 자료만으로는 한국 부모 revision의 Python 런타임 파일이 현재 Web 런타임에 포함되었다고 말할 수 없습니다. 또한 한국 revision은 Git root commit이므로 Tauric 저장소와 공유하는 Git ancestry가 없고, 한국 적응에 사용한 정확한 Tauric commit도 기록하지 않습니다. 두 한국 공개 저장소에서 같은 revision ID가 확인되어 내용이 같다는 점은 확인할 수 있지만, GitHub의 fork 계정 메타데이터까지 독립적으로 증명하지는 않습니다. 고정 revision, 변경 파일 구분, 원문 보존 자료는 [NOTICE](NOTICE)와 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)에 적었습니다.
+
 ## 라이선스
 
-이 저장소는 [Apache License 2.0](LICENSE)으로 배포됩니다. TradingAgents v1.0.2 파생 소스와 변경 내역은 [NOTICE](NOTICE)에 있습니다. Nanum Gothic, Bun 1.4.5 런타임, 독립 실행 엔진에 실제로 번들된 npm 패키지의 버전·출처·라이선스 원문은 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)에 포함됩니다.
+이 저장소는 [Apache License 2.0](LICENSE)으로 배포됩니다. Tauric TradingAgents 파생 소스, 한국 시장 적응 저장소 단계, 새 Web 재개발의 구분과 변경 내역은 [NOTICE](NOTICE)에 있습니다. 한국 부모 revision의 `LICENSE`, `NOTICE.md`, `CREDITS.md` 원문과 Tauric 라이선스, Nanum Gothic, Bun 1.4.5 런타임, 독립 실행 엔진에 실제로 번들된 npm 패키지의 버전·출처·라이선스 원문은 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)에 포함됩니다.

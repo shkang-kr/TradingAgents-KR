@@ -1,12 +1,33 @@
 # Third-party notices
 
-## TradingAgents
+## TradingAgents and Korean repository lineage
 
-- Project: TradingAgents v1.0.2
-- Copyright: 2026 Tauric Research
-- Source: https://github.com/TauricResearch/TradingAgents
-- License: Apache License 2.0, copied in `TradingAgents-LICENSE`
-- Modifications: see the repository root `NOTICE`.
+- Upstream project: TradingAgents v1.0.2
+- Upstream repository: https://github.com/TauricResearch/TradingAgents
+- Upstream copyright: Copyright 2026 Tauric Research
+- Upstream v1.0.2 revision: `647ae8b7dde9571767a466cae08fe4290ef58f22`
+- Included upstream Responses API revision: `f151375bc429f185b7a0015346174935c895df95`
+- Upstream license: Apache License 2.0, copied in `TradingAgents-LICENSE`
+- Modifications: see the repository root `NOTICE`
+
+The repository history also inherits the Korea-market adaptation recorded at
+`malda231125/TradingAgents-KR` revision
+`ce0aa456419800c29325516f984fc55a9a8f14dd`. Fetched
+`shkang-kr/TradingAgents-KR` main content resolved to that same revision. The
+Web merge revision `b8e903b34b70bf39ed1dcb1cbdfd804b906da43d` retains the
+Korean revision as its second parent while the repository evolves in place.
+The exact inherited files are preserved here:
+
+- `TradingAgents-KR-LICENSE`, Git blob `261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64`
+- `TradingAgents-KR-NOTICE.md`, Git blob `a53ba9376b596b95cd54cc7079409e438334218b`
+- `TradingAgents-KR-CREDITS.md`, Git blob `3b680f8b34ca17d3f983748161ce7e5a4c13c69c`
+
+The Korean revision is a root commit and does not preserve shared Git ancestry
+with TauricResearch/TradingAgents. It does not identify its exact Tauric parent
+revision. Matching public revision IDs establish matching content, not GitHub
+fork-account metadata. The current Web runtime separately vendors Tauric
+TypeScript source; these inherited Korean notices document repository lineage
+and do not claim that the Korean Python runtime is included in the Web runtime.
 
 ## Bun standalone runtime
 

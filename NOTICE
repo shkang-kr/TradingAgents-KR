@@ -1,23 +1,46 @@
 TradingAgents Web
 Copyright 2026 TradingAgents Web contributors
 
-This product includes modified source derived from TradingAgents v1.0.2.
+Repository lineage and source evidence
+
+This repository evolves in place at https://github.com/shkang-kr/TradingAgents-KR.
+The documented lineage is:
+
+1. TauricResearch/TradingAgents. Tag v1.0.2 resolves to commit
+   647ae8b7dde9571767a466cae08fe4290ef58f22. The vendored TypeScript source
+   also contains the later OpenAI Responses API work represented by commit
+   f151375bc429f185b7a0015346174935c895df95.
+2. malda231125/TradingAgents-KR, whose publicly available main revision
+   ce0aa456419800c29325516f984fc55a9a8f14dd records the Korea-market
+   adaptation and identifies TauricResearch/TradingAgents as upstream.
+3. shkang-kr/TradingAgents-KR. Fetched main content resolved to the same
+   ce0aa456419800c29325516f984fc55a9a8f14dd revision.
+4. TradingAgents Web redevelopment in the same shkang-kr repository. Merge
+   commit b8e903b34b70bf39ed1dcb1cbdfd804b906da43d links the Web work to the
+   Korean repository history through its second parent,
+   ce0aa456419800c29325516f984fc55a9a8f14dd.
+
+The Korean revision is a root commit and does not retain shared Git ancestry
+with TauricResearch/TradingAgents. Its files do not identify the exact Tauric
+commit used for the Korean adaptation. Matching public revision IDs establish
+matching content for the two Korean repositories, but do not independently
+establish GitHub fork-account metadata. The current Web runtime separately
+vendors Tauric TypeScript source; the available evidence does not show that the
+Korean parent revision's Python runtime files are included in the Web runtime.
+
+Inherited Korea-market notices are preserved without modification in:
+
+- THIRD_PARTY_LICENSES/TradingAgents-KR-LICENSE
+- THIRD_PARTY_LICENSES/TradingAgents-KR-NOTICE.md
+- THIRD_PARTY_LICENSES/TradingAgents-KR-CREDITS.md
+
+TradingAgents derived source
+
+This product includes source derived from TradingAgents v1.0.2.
 Copyright 2026 Tauric Research. Licensed under the Apache License 2.0.
+A license copy is in THIRD_PARTY_LICENSES/TradingAgents-LICENSE.
 
-Modified derived files are under engine/vendor/tradingagents. The embedded
-source incorporates OpenAI Responses API support represented by upstream
-commit f151375bc429f185b7a0015346174935c895df95, including changes to:
-
-- engine/vendor/tradingagents/src/config/credentials.ts
-- engine/vendor/tradingagents/src/config/settings.ts
-- engine/vendor/tradingagents/src/engine/factory.ts
-- engine/vendor/tradingagents/src/models/openai-compatible.ts
-- engine/vendor/tradingagents/src/models/providers.ts
-
-Web-specific modifications add Korean output, closed deliverable guidance, bounded
-citation-range normalization, the schema-v2 format A/C raw-claim contract used
-for independent evidence adjudication, stored-model credential binding, and
-owner-private same-host provider request coordination in:
+The following inherited Tauric files contain TradingAgents Web modifications:
 
 - engine/vendor/tradingagents/src/agents/loop.ts
 - engine/vendor/tradingagents/src/agents/prompts.ts
@@ -30,13 +53,6 @@ owner-private same-host provider request coordination in:
 - engine/vendor/tradingagents/src/contracts/citations.ts
 - engine/vendor/tradingagents/src/contracts/events.ts
 - engine/vendor/tradingagents/src/contracts/limits.ts
-- engine/vendor/tradingagents/src/data/coordination/context.ts
-- engine/vendor/tradingagents/src/data/coordination/coordinator.ts
-- engine/vendor/tradingagents/src/data/coordination/identity.ts
-- engine/vendor/tradingagents/src/data/coordination/index.ts
-- engine/vendor/tradingagents/src/data/coordination/policies.ts
-- engine/vendor/tradingagents/src/data/coordination/store.ts
-- engine/vendor/tradingagents/src/data/coordination/types.ts
 - engine/vendor/tradingagents/src/data/tauric/transport.ts
 - engine/vendor/tradingagents/src/engine/delegation.ts
 - engine/vendor/tradingagents/src/engine/engine.ts
@@ -44,9 +60,24 @@ owner-private same-host provider request coordination in:
 - engine/vendor/tradingagents/src/tools/evidence-store.ts
 - engine/vendor/tradingagents/src/tools/tool.ts
 
-The web bridge and composition around that source are original files under
-engine/src and engine/scripts. A readable Apache-2.0 license copy for the
-vendored project is in THIRD_PARTY_LICENSES/TradingAgents-LICENSE.
+The following coordination files were created for the Web redevelopment and
+are not attributed as Tauric source modifications:
+
+- engine/vendor/tradingagents/src/data/coordination/context.ts
+- engine/vendor/tradingagents/src/data/coordination/coordinator.ts
+- engine/vendor/tradingagents/src/data/coordination/identity.ts
+- engine/vendor/tradingagents/src/data/coordination/index.ts
+- engine/vendor/tradingagents/src/data/coordination/policies.ts
+- engine/vendor/tradingagents/src/data/coordination/store.ts
+- engine/vendor/tradingagents/src/data/coordination/types.ts
+
+The files engine/vendor/tradingagents/src/models/openai-compatible.ts and
+engine/vendor/tradingagents/src/models/providers.ts retain Tauric attribution;
+the Web redevelopment did not modify their upstream Responses API content.
+The Web bridge and composition around the vendored source are original files
+under engine/src and engine/scripts.
+
+Bundled third-party components
 
 This product bundles Nanum Gothic Regular and Bold from Google Fonts.
 Copyright NAVER Corporation. Licensed under the SIL Open Font License 1.1.

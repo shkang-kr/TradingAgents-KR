@@ -63,6 +63,25 @@ def test_release_archive_is_reproducible_and_has_exact_manifest(tmp_path: Path) 
         assert not any(token in name for token in forbidden for name in names)
         assert f"{first.stem}/docs/report-contract-v1.md" in names
         assert f"{first.stem}/docs/report-contract-v2.md" in names
+        required_notices = (
+            "README.md",
+            "NOTICE",
+            "LICENSE",
+            "THIRD_PARTY_LICENSES/TradingAgents-LICENSE",
+            "THIRD_PARTY_LICENSES/TradingAgents-KR-LICENSE",
+            "THIRD_PARTY_LICENSES/TradingAgents-KR-NOTICE.md",
+            "THIRD_PARTY_LICENSES/TradingAgents-KR-CREDITS.md",
+            "THIRD_PARTY_LICENSES/NanumGothic-OFL.txt",
+            "THIRD_PARTY_LICENSES/Bun-1.4.5-LICENSE.md",
+            "THIRD_PARTY_LICENSES/runtime-packages.json",
+        )
+        for relative in required_notices:
+            member = f"{first.stem}/{relative}"
+            assert member in names
+            assert archive.read(member) == (source / relative).read_bytes()
+        packaged_notice = archive.read(f"{first.stem}/NOTICE").decode()
+        assert "ce0aa456419800c29325516f984fc55a9a8f14dd" in packaged_notice
+        assert "Korean revision is a root commit" in packaged_notice
         for info in archive.infolist():
             relative = Path(*Path(info.filename).parts[1:])
             expected = 0o755 if relative in build_release.EXECUTABLES else 0o644

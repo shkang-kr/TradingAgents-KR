@@ -1,9 +1,13 @@
 {
-  "name": "tradingagents",
-  "version": "1.0.2",
+  "name": "tradingagents-kr-web-engine",
+  "version": "0.1.0",
   "private": true,
-  "description": "TradingAgents web engine bridge",
+  "description": "Private engine bridge for TradingAgents-KR Web",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shkang-kr/TradingAgents-KR.git"
+  },
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {

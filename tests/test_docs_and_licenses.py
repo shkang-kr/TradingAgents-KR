@@ -13,60 +13,128 @@ from tradingagents_web.report_contract import validate_structured_report
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def git_blob_sha(payload: bytes) -> str:
+    return hashlib.sha1(f"blob {len(payload)}\0".encode() + payload).hexdigest()
+
+
 def test_license_pairs_and_attribution_are_complete() -> None:
     apache = (ROOT / "LICENSE").read_text()
-    upstream = (ROOT / "THIRD_PARTY_LICENSES" / "TradingAgents-LICENSE").read_text()
-    font_license = (ROOT / "THIRD_PARTY_LICENSES" / "NanumGothic-OFL.txt").read_text()
+    third_party = ROOT / "THIRD_PARTY_LICENSES"
+    upstream = (third_party / "TradingAgents-LICENSE").read_text()
+    font_license = (third_party / "NanumGothic-OFL.txt").read_text()
     bundled_font_license = (ROOT / "app" / "tradingagents_web" / "assets" / "fonts" / "OFL.txt").read_text()
     notice = (ROOT / "NOTICE").read_text()
+    readme = (ROOT / "README.md").read_text()
+    third_party_readme = (third_party / "README.md").read_text()
 
     assert "Apache License" in apache and "Version 2.0" in apache
     assert upstream == apache
     assert font_license == bundled_font_license
     assert "SIL OPEN FONT LICENSE Version 1.1" in font_license
-    assert "TradingAgents v1.0.2" in notice
-    assert "Nanum Gothic" in notice
-    expected_modified = {
+    for revision in (
+        "647ae8b7dde9571767a466cae08fe4290ef58f22",
+        "f151375bc429f185b7a0015346174935c895df95",
+        "ce0aa456419800c29325516f984fc55a9a8f14dd",
+        "b8e903b34b70bf39ed1dcb1cbdfd804b906da43d",
+    ):
+        assert revision in notice
+        assert revision in readme
+        assert revision in third_party_readme
+    for phrase in (
+        "Tauric Research",
+        "Nanum Gothic",
+        "Bun 1.4.5",
+        "does not retain shared Git ancestry",
+        "GitHub fork-account metadata",
+        "Korean parent revision's Python runtime files",
+    ):
+        assert phrase in notice
+
+    inherited = {
+        "TradingAgents-KR-LICENSE": (
+            "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+        ),
+        "TradingAgents-KR-NOTICE.md": (
+            "c8f1847da75e2f1f9a1eef15bb5d70753f13edbc4cbbc5393a63b364c3e8c61c",
+            "a53ba9376b596b95cd54cc7079409e438334218b",
+        ),
+        "TradingAgents-KR-CREDITS.md": (
+            "810536d0f6466fdf2faa1cf085cae50d15e7ae0954fd5bac1569fb563c12c510",
+            "3b680f8b34ca17d3f983748161ce7e5a4c13c69c",
+        ),
+    }
+    for name, (sha256, blob) in inherited.items():
+        payload = (third_party / name).read_bytes()
+        assert hashlib.sha256(payload).hexdigest() == sha256
+        assert git_blob_sha(payload) == blob
+        assert name in notice
+        assert name in third_party_readme
+    assert (third_party / "TradingAgents-KR-LICENSE").read_text() == apache
+
+    modified = {
         "engine/vendor/tradingagents/src/agents/loop.ts",
         "engine/vendor/tradingagents/src/agents/prompts.ts",
         "engine/vendor/tradingagents/src/cli/main.tsx",
         "engine/vendor/tradingagents/src/cli/subcommands.ts",
         "engine/vendor/tradingagents/src/cli/transcript-state.ts",
-        "engine/vendor/tradingagents/src/contracts/citations.ts",
-        "engine/vendor/tradingagents/src/contracts/events.ts",
         "engine/vendor/tradingagents/src/config/credentials.ts",
         "engine/vendor/tradingagents/src/config/env.ts",
         "engine/vendor/tradingagents/src/config/settings.ts",
+        "engine/vendor/tradingagents/src/contracts/citations.ts",
+        "engine/vendor/tradingagents/src/contracts/events.ts",
         "engine/vendor/tradingagents/src/contracts/limits.ts",
-        "engine/vendor/tradingagents/src/data/coordination/context.ts",
-        "engine/vendor/tradingagents/src/data/coordination/coordinator.ts",
-        "engine/vendor/tradingagents/src/data/coordination/identity.ts",
-        "engine/vendor/tradingagents/src/data/coordination/index.ts",
-        "engine/vendor/tradingagents/src/data/coordination/policies.ts",
-        "engine/vendor/tradingagents/src/data/coordination/store.ts",
-        "engine/vendor/tradingagents/src/data/coordination/types.ts",
         "engine/vendor/tradingagents/src/data/tauric/transport.ts",
         "engine/vendor/tradingagents/src/engine/delegation.ts",
         "engine/vendor/tradingagents/src/engine/engine.ts",
         "engine/vendor/tradingagents/src/engine/factory.ts",
-        "engine/vendor/tradingagents/src/models/openai-compatible.ts",
-        "engine/vendor/tradingagents/src/models/providers.ts",
         "engine/vendor/tradingagents/src/tools/evidence-store.ts",
         "engine/vendor/tradingagents/src/tools/tool.ts",
     }
-    listed_modified = {
-        line.removeprefix("- ")
-        for line in notice.splitlines()
-        if line.startswith("- engine/vendor/tradingagents/")
+    created = {
+        f"engine/vendor/tradingagents/src/data/coordination/{name}.ts"
+        for name in ("context", "coordinator", "identity", "index", "policies", "store", "types")
     }
-    assert listed_modified == expected_modified
-    for relative in listed_modified:
-        derived = (ROOT / relative).read_text()
-        assert "Modified by TradingAgents Web contributors" in derived
-        assert "Copyright 2026 Tauric Research" in derived
-        assert "SPDX-License-Identifier: Apache-2.0" in derived
+    unchanged = {
+        "engine/vendor/tradingagents/src/models/openai-compatible.ts",
+        "engine/vendor/tradingagents/src/models/providers.ts",
+    }
+    modified_section = notice.split("The following inherited Tauric files contain TradingAgents Web modifications:", 1)[1].split(
+        "The following coordination files", 1
+    )[0]
+    created_section = notice.split("The following coordination files", 1)[1].split(
+        "The files engine/vendor/tradingagents/src/models", 1
+    )[0]
+    assert {line.removeprefix("- ") for line in modified_section.splitlines() if line.startswith("- ")} == modified
+    assert {line.removeprefix("- ") for line in created_section.splitlines() if line.startswith("- ")} == created
+    for relative in modified:
+        source = (ROOT / relative).read_text()
+        assert "Copyright 2026 Tauric Research" in source
+        assert "Modified by TradingAgents Web contributors" in source
+        assert "SPDX-License-Identifier: Apache-2.0" in source
+    for relative in created:
+        source = (ROOT / relative).read_text()
+        assert source.startswith("// Copyright 2026 TradingAgents Web contributors\n// SPDX-License-Identifier: Apache-2.0\n")
+        assert "Tauric Research" not in source
+        assert "Modified by" not in source
+    for relative in unchanged:
+        source = (ROOT / relative).read_text()
+        assert source.startswith("// Copyright 2026 Tauric Research\n// SPDX-License-Identifier: Apache-2.0\n")
+        assert "Modified by TradingAgents Web contributors" not in source
 
-    runtime = json.loads((ROOT / "THIRD_PARTY_LICENSES" / "runtime-packages.json").read_text())
+    package = json.loads((ROOT / "engine" / "package.json").read_text())
+    lock = json.loads((ROOT / "engine" / "package-lock.json").read_text())
+    assert package["name"] == "tradingagents-kr-web-engine"
+    assert package["version"] == "0.1.0" == (ROOT / "VERSION").read_text().strip()
+    assert package["private"] is True
+    assert package["description"] == "Private engine bridge for TradingAgents-KR Web"
+    assert package["repository"]["url"] == "https://github.com/shkang-kr/TradingAgents-KR.git"
+    assert lock["name"] == package["name"] and lock["version"] == package["version"]
+    assert lock["packages"][""]["name"] == package["name"]
+    assert lock["packages"][""]["version"] == package["version"]
+    assert "bin" not in lock["packages"][""]
+
+    runtime = json.loads((third_party / "runtime-packages.json").read_text())
     assert runtime["bun"] == "1.4.5"
     assert len(runtime["packages"]) == 25
     assert {package["license"] for package in runtime["packages"]} == {
@@ -76,10 +144,10 @@ def test_license_pairs_and_attribution_are_complete() -> None:
         "MIT",
     }
     for package in runtime["packages"]:
-        license_path = ROOT / "THIRD_PARTY_LICENSES" / package["license_file"]
+        license_path = third_party / package["license_file"]
         assert license_path.is_file() and license_path.stat().st_size > 100
         assert package["source"].startswith("https://github.com/")
-    bun_license = (ROOT / "THIRD_PARTY_LICENSES" / "Bun-1.4.5-LICENSE.md").read_bytes()
+    bun_license = (third_party / "Bun-1.4.5-LICENSE.md").read_bytes()
     assert hashlib.sha256(bun_license).hexdigest() == "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd"
 
     expected = {

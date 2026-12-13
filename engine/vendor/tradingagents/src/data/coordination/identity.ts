@@ -1,6 +1,5 @@
-// Copyright 2026 Tauric Research
+// Copyright 2026 TradingAgents Web contributors
 // SPDX-License-Identifier: Apache-2.0
-// Modified by TradingAgents Web contributors in 2026 to coordinate provider requests privately.
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
