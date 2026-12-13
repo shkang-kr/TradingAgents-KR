@@ -6,12 +6,13 @@ import stat
 from pathlib import Path
 
 import pytest
+from endpoint_cases import ACCEPTED_ENDPOINTS, REJECTED_ENDPOINTS
 from tradingagents_web.private_file import (
     UnsafeFileError,
     read_private_json,
     write_private_json,
 )
-from tradingagents_web.settings import SettingsStore
+from tradingagents_web.settings import ModelCandidate, SettingsStore
 
 
 def test_private_json_uses_owner_only_modes(tmp_path: Path) -> None:
@@ -91,6 +92,23 @@ def test_public_settings_never_return_credentials_or_endpoints(tmp_path: Path) -
         "mask": "••••••••",
         "models": ["openai.gpt-5", "openai.gpt-5-mini"],
     }
+
+
+def test_bedrock_endpoint_policy_accepts_only_documented_forms() -> None:
+    for endpoint in ACCEPTED_ENDPOINTS:
+        candidate = ModelCandidate(
+            candidate="sentinel-secret-value",
+            base_url=endpoint,
+            model="openai.gpt-5",
+        )
+        assert str(candidate.base_url).rstrip("/") == endpoint.rstrip("/")
+    for endpoint in REJECTED_ENDPOINTS:
+        with pytest.raises(ValueError):
+            ModelCandidate(
+                candidate="sentinel-secret-value",
+                base_url=endpoint,
+                model="openai.gpt-5",
+            )
 
 
 def test_research_model_is_bound_to_each_verified_profile(tmp_path: Path) -> None:

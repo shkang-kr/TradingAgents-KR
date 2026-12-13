@@ -159,6 +159,27 @@ def test_license_pairs_and_attribution_are_complete() -> None:
         assert hashlib.sha256(contents).hexdigest() == checksum
 
 
+def test_runtime_locks_close_known_dependency_gaps() -> None:
+    requirements = {
+        line.split("==", 1)[0]: line.split("==", 1)[1]
+        for line in (ROOT / "requirements.lock").read_text().splitlines()
+        if "==" in line
+    }
+    assert requirements["charset-normalizer"] == "3.5.3"
+
+    package = json.loads((ROOT / "engine" / "package.json").read_text())
+    lock = json.loads((ROOT / "engine" / "package-lock.json").read_text())
+    assert package["overrides"]["cross-spawn"] == "7.1.1"
+    assert lock["packages"]["node_modules/cross-spawn"]["version"] == "7.1.1"
+    assert lock["packages"]["node_modules/yahoo-finance2"]["version"] == "4.0.6"
+    assert lock["packages"]["node_modules/@modelcontextprotocol/sdk"]["version"] == "1.32.2"
+
+    runtime = json.loads((ROOT / "THIRD_PARTY_LICENSES" / "runtime-packages.json").read_text())
+    bundled = {item["name"] for item in runtime["packages"]}
+    assert "cross-spawn" not in bundled
+    assert "@modelcontextprotocol/sdk" not in bundled
+
+
 def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     readme = (ROOT / "README.md").read_text()
     assert readme.startswith("# TradingAgents-KR Web v1.0\n")
@@ -212,6 +233,10 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "tradingagents-web.log",
         "tradingagents-web-engine",
         "X-TradingAgents-Web-Request",
+        "charset-normalizer==3.5.3",
+        "bedrock-mantle.<리전>.api.aws/v1",
+        "ad-hoc 서명",
+        "notarization이 없습니다",
     )
     for phrase in required:
         assert phrase in readme

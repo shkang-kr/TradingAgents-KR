@@ -41,7 +41,9 @@ brew install python@3.11
 
 - **Tauric API Key**: Tauric 계정/개발자 페이지에서 발급받습니다. 재무제표, 공시, 뉴스와 시장 데이터 조회에 사용됩니다.
 - **Amazon Bedrock API Key**: 사용할 AWS 계정의 Amazon Bedrock 콘솔에서 OpenAI 호환 API 키를 발급받습니다. 선택한 모델과 리전의 Bedrock 사용 권한이 필요합니다.
-- Bedrock Endpoint는 `https://bedrock-runtime.<리전>.amazonaws.com/openai/v1` 형식을 사용합니다.
+- Bedrock Runtime Endpoint는 `https://bedrock-runtime.<리전>.amazonaws.com/openai/v1` 형식을 사용합니다.
+- Bedrock Mantle Endpoint는 `https://bedrock-mantle.<리전>.api.aws/v1` 형식을 사용합니다.
+- 두 형식 모두 HTTPS, 단일 리전 레이블, 고정 경로만 허용합니다. 사용자 정보, query, fragment, 명시적 port, 다른 AWS 서비스나 추가 host 레이블은 거부합니다.
 
 키는 실제 인증 요청이 성공한 뒤에만 저장됩니다. Bedrock 모델은 여러 개를 차례로 확인해 저장할 수 있으며, 랜딩 페이지에는 키나 Endpoint 없이 확인된 모델 ID 목록만 표시됩니다. 화면에는 저장된 키 전체를 다시 표시하지 않습니다. 키를 소스, 이슈, 로그에 붙여 넣지 마세요.
 
@@ -90,6 +92,8 @@ v1.0은 기존 설치의 상태와 실행 도구를 그대로 사용하기 위�
 
 서버는 고정 주소 **`127.0.0.1:8765`에만** 연결됩니다. 다른 컴퓨터에서 접근하도록 공개하는 옵션은 없습니다. 요청 본문과 API 키를 로그에 기록하지 않으며, 브라우저의 `localStorage`나 `sessionStorage`에도 저장하지 않습니다. 키 파일과 실행 중 필요한 세션 파일은 사용자 전용 상태 폴더에 소유자 전용 권한으로 저장됩니다. 세션 파일에는 질문, 답변, 에이전트 이벤트와 도구 결과가 포함될 수 있으며, 위의 최근 20개 수명 주기에 따라 삭제됩니다. 즉시 지우려면 프로그램을 중지한 뒤 상태 폴더를 삭제하세요.
 
+`./start`와 `./start.sh`는 패키지 실행 시 `PATH`를 `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`으로 고정하고, 자식 프로세스에는 홈·임시 폴더·locale, 브라우저 제어, 상태 폴더와 검증된 `TRADINGAGENTS_PROVIDER_COORDINATION=enforce|observe|off`만 전달합니다. proxy, package-manager, 동적 로더와 테스트 전용 환경 변수는 전달하지 않습니다. `TRADINGAGENTS_WEB_ENGINE_SELF_TEST`와 `TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT`는 Release 실행 동작을 바꾸지 않습니다. 결정적 테스트는 소스의 명시적 테스트 harness만 사용합니다.
+
 질문과 필요한 시장 요청은 선택한 Tauric 및 Amazon Bedrock 서비스로 전송될 수 있습니다. 각 서비스의 개인정보 처리 및 데이터 사용 조건을 확인하세요. 공용 또는 함께 쓰는 컴퓨터에서는 사용하지 마세요.
 
 ### Tauric 요청 조정
@@ -132,7 +136,7 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 ### macOS가 `start.command` 실행을 막습니다
 
-다운로드 출처와 체크섬을 먼저 확인한 뒤 Finder의 **개인정보 보호 및 보안** 안내를 따르거나 터미널에서 `./start`를 실행하세요. 보안 기능을 전역으로 끄지 마세요.
+Release 엔진은 **ad-hoc 서명**만 되어 있고 **Apple Developer ID 서명과 notarization이 없습니다**. 따라서 체크섬이 맞아도 다른 Mac에서 내려받은 파일은 Gatekeeper가 실행을 막을 수 있습니다. 다운로드 출처와 체크섬을 먼저 확인한 뒤 Finder의 **개인정보 보호 및 보안** 안내를 따르거나 터미널에서 `./start`를 실행하세요. 보안 기능을 전역으로 끄지 마세요. 이 제한은 현재 배포 방식의 알려진 한계입니다.
 
 ### 분석 엔진이 없다고 표시됩니다
 
@@ -140,12 +144,14 @@ macOS Apple Silicon용 Release가 맞는지 확인하세요. v1.0.0은 Intel Mac
 
 ## 소스에서 개발 및 재빌드
 
+처음 실행의 Python 설치는 `requirements.lock`의 exact version만 사용하며 `charset-normalizer==3.5.3`도 직접 고정합니다. 이 설치는 ZIP을 만든 뒤 package index에서 내려받으므로 ZIP 체크섬 경계 밖에 있습니다. 소스 엔진 lock은 `yahoo-finance2@4.0.6` → `@modelcontextprotocol/sdk@1.32.2` → `cross-spawn@7.1.1`을 사용합니다.
+
 소스 체크아웃에서만 **Node.js 22 이상**과 npm이 필요합니다. Release 사용자는 Node.js가 필요하지 않습니다.
 
 ```sh
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.lock -r requirements-dev.lock
-npm --prefix engine ci --ignore-scripts
+npm --prefix engine ci --ignore-scripts --no-audit
 node engine/node_modules/bun/install.js
 npm --prefix engine run check
 npm --prefix engine run compile -- --target current

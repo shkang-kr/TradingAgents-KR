@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 set -eu
 
-ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+export PATH
+unset TRADINGAGENTS_WEB_ENGINE_SELF_TEST TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT
+ROOT_DIR=$(CDPATH='' cd -- "$(/usr/bin/dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
 
 case "$#" in
@@ -26,8 +29,8 @@ case "$#" in
         ;;
 esac
 
-OS=$(uname -s)
-ARCH=$(uname -m)
+OS=$(/usr/bin/uname -s)
+ARCH=$(/usr/bin/uname -m)
 if [ -e "$ROOT_DIR/.git" ]; then
     case "$OS-$ARCH" in
         Darwin-arm64|Darwin-x86_64|Linux-x86_64|Linux-aarch64) ;;
@@ -53,9 +56,23 @@ find_python() {
     return 1
 }
 
+clean_python() {
+    /usr/bin/env -i \
+        PATH="$PATH" \
+        HOME="${HOME:-}" \
+        TMPDIR="${TMPDIR:-/tmp}" \
+        LANG="${LANG:-C}" \
+        LC_ALL="${LC_ALL:-}" \
+        LC_CTYPE="${LC_CTYPE:-}" \
+        TZ="${TZ:-}" \
+        PIP_CONFIG_FILE=/dev/null \
+        PIP_DISABLE_PIP_VERSION_CHECK=1 \
+        "$@"
+}
+
 if [ -x "$ROOT_DIR/.venv/bin/python" ]; then
     PYTHON="$ROOT_DIR/.venv/bin/python"
-    if ! "$PYTHON" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+    if ! clean_python "$PYTHON" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
         printf '%s\n' '.venv의 Python 버전은 3.11이어야 합니다.' >&2
         printf '%s\n' '.venv를 직접 삭제한 뒤 지원 버전으로 다시 실행하세요.' >&2
         exit 1
@@ -66,11 +83,11 @@ else
         printf '%s\n' 'README의 Python 설치/업그레이드 안내를 따른 뒤 다시 실행하세요.' >&2
         exit 1
     fi
-    "$PYTHON" -m venv "$ROOT_DIR/.venv"
+    clean_python "$PYTHON" -m venv "$ROOT_DIR/.venv"
     PYTHON="$ROOT_DIR/.venv/bin/python"
 fi
 
-"$PYTHON" -m pip install --disable-pip-version-check -r "$ROOT_DIR/requirements.lock"
+clean_python "$PYTHON" -m pip install --disable-pip-version-check -r "$ROOT_DIR/requirements.lock"
 "$ROOT_DIR/scripts/ensure_engine.sh"
 
 SERVER_PID=''
@@ -87,7 +104,18 @@ on_signal() {
 trap cleanup EXIT
 trap on_signal INT TERM HUP
 
-PYTHONPATH="$ROOT_DIR/app" "$PYTHON" -m tradingagents_web &
+/usr/bin/env -i \
+    PATH="$PATH" \
+    HOME="${HOME:-}" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    LANG="${LANG:-C}" \
+    LC_ALL="${LC_ALL:-}" \
+    LC_CTYPE="${LC_CTYPE:-}" \
+    TZ="${TZ:-}" \
+    TRADINGAGENTS_WEB_HOME="${TRADINGAGENTS_WEB_HOME:-}" \
+    TRADINGAGENTS_PROVIDER_COORDINATION="${TRADINGAGENTS_PROVIDER_COORDINATION:-}" \
+    PYTHONPATH="$ROOT_DIR/app" \
+    "$PYTHON" -m tradingagents_web &
 SERVER_PID=$!
 
 READY=0
@@ -98,14 +126,14 @@ while [ "$ATTEMPT" -lt 100 ]; do
         printf '%s\n' 'TradingAgents-KR Web 서버를 시작하지 못했습니다.' >&2
         exit 1
     fi
-    if "$PYTHON" -c \
+    if clean_python "$PYTHON" -c \
         'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/health", timeout=0.2).read()' \
         >/dev/null 2>&1; then
         READY=1
         break
     fi
     ATTEMPT=$((ATTEMPT + 1))
-    sleep 0.1
+    /bin/sleep 0.1
 done
 
 if [ "$READY" -ne 1 ]; then
@@ -118,7 +146,7 @@ printf 'TradingAgents-KR Web이 %s 에서 실행 중입니다.\n' "$URL"
 printf '%s\n' '종료하려면 Ctrl+C를 누르세요.'
 if [ "${TRADINGAGENTS_WEB_NO_BROWSER:-0}" != '1' ] && [ "${TRADINGAGENTS_WEB_OPEN_BROWSER:-1}" != '0' ]; then
     if [ "$OS" = 'Darwin' ]; then
-        open "$URL" >/dev/null 2>&1 || true
+        /usr/bin/open "$URL" >/dev/null 2>&1 || true
     elif command -v xdg-open >/dev/null 2>&1; then
         xdg-open "$URL" >/dev/null 2>&1 || true
     fi

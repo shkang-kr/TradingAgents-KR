@@ -36,7 +36,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install -r requirements.lock -r requirements-dev.lock
           .venv/bin/python -m playwright install chromium
-          npm --prefix engine ci --ignore-scripts
+          npm --prefix engine ci --ignore-scripts --no-audit
           node engine/node_modules/bun/install.js
       - name: Compile exact target
         run: npm --prefix engine run compile -- --target "${{ matrix.target }}"

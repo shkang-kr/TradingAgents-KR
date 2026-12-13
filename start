@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 set -eu
 
-ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+export PATH
+ROOT_DIR=$(CDPATH='' cd -- "$(/usr/bin/dirname -- "$0")" && pwd)
 
 find_python() {
     for candidate in python3.11 python3; do
@@ -16,10 +18,25 @@ find_python() {
     return 1
 }
 
-if ! PYTHON=$(find_python); then
+if [ -x "$ROOT_DIR/.venv/bin/python" ] && "$ROOT_DIR/.venv/bin/python" -c \
+    'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))'; then
+    PYTHON="$ROOT_DIR/.venv/bin/python"
+elif ! PYTHON=$(find_python); then
     printf '%s\n' 'Python 3.11을 찾지 못했습니다.' >&2
     printf '%s\n' 'README의 Python 설치/업그레이드 안내를 따른 뒤 다시 실행하세요.' >&2
     exit 1
 fi
 
-exec "$PYTHON" "$ROOT_DIR/scripts/launcher.py" "$@"
+exec /usr/bin/env -i \
+    PATH="$PATH" \
+    HOME="${HOME:-}" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    LANG="${LANG:-C}" \
+    LC_ALL="${LC_ALL:-}" \
+    LC_CTYPE="${LC_CTYPE:-}" \
+    TZ="${TZ:-}" \
+    TRADINGAGENTS_WEB_HOME="${TRADINGAGENTS_WEB_HOME:-}" \
+    TRADINGAGENTS_WEB_NO_BROWSER="${TRADINGAGENTS_WEB_NO_BROWSER:-}" \
+    TRADINGAGENTS_WEB_OPEN_BROWSER="${TRADINGAGENTS_WEB_OPEN_BROWSER:-}" \
+    TRADINGAGENTS_PROVIDER_COORDINATION="${TRADINGAGENTS_PROVIDER_COORDINATION:-}" \
+    "$PYTHON" "$ROOT_DIR/scripts/launcher.py" "$@"

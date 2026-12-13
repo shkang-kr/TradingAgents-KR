@@ -261,6 +261,12 @@ def test_workflows_pin_actions_cover_supported_target_and_create_only_draft_rele
     assert "pages" not in release.lower()
     assert "git push" not in release
     assert "TRADINGAGENTS_WEB_ENGINE_SELF_TEST=\"1\"" not in combined
+    engine = (ROOT / "engine" / "src" / "bridge.ts").read_text()
+    assert "TRADINGAGENTS_WEB_ENGINE_SELF_TEST" not in engine
+    assert "TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT" not in engine
+    harness = (ROOT / "tests" / "release_test_harness.py").read_text()
+    assert "test_harness=True" in harness
+    assert "--test-harness" in (ROOT / "app" / "tradingagents_web" / "bridge.py").read_text()
 
 
 def test_release_scripts_and_shell_verifier_are_executable() -> None:

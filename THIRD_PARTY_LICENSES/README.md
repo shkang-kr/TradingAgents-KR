@@ -38,9 +38,15 @@ and do not claim that the Korean Python runtime is included in the Web runtime.
 
 The release engine is compiled as a standalone Bun executable. The copied upstream Bun license file identifies Bun's MIT license, JavaScriptCore/WebKit obligations, statically linked libraries, polyfills, and their license families and source locations.
 
+## First-run Python runtime dependencies
+
+The release ZIP does not bundle Python wheels. On first launch, `pip` installs the exact versions in `requirements.lock` into the extracted release's `.venv`; that lock directly includes `charset-normalizer==3.5.3`, required by `reportlab==5.1.3`. These downloads occur after ZIP creation and are outside the ZIP checksum boundary. Package metadata and license terms come from each locked distribution fetched from the Python package index.
+
 ## Bundled npm production modules
 
 `scripts/generate_runtime_licenses.py` builds the TypeScript bridge, asks Bun 1.4.5 for its exact bundle metafile, and records only npm modules present in that compiled module graph. `runtime-packages.json` is the machine-readable reviewed inventory, including source links. Every listed package has its complete license text under `npm/`; the published `@ai-sdk/provider-utils` package omits a license file and `@workflow/serde` ships only a pointer to its repository root, so both entries use the repository's complete Apache-2.0 text.
+
+The source lock pins the transitive chain `yahoo-finance2@4.0.6` → `@modelcontextprotocol/sdk@1.32.2` → `cross-spawn@7.1.1`. Bun's compiled darwin-arm64 application graph excludes the MCP SDK and `cross-spawn`, so they are not listed as bundled runtime modules below.
 
 | Package | Version | License | License text |
 | --- | --- | --- | --- |

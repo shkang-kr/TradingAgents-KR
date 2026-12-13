@@ -40,9 +40,11 @@ import {
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Command = { command: string; requestId?: string; [key: string]: unknown };
 const MASK = "••••••••";
+const TEST_HARNESS_ARGUMENT = "--test-harness";
+const TEST_HARNESS = process.argv.length === 3 && process.argv[2] === TEST_HARNESS_ARGUMENT;
 
 function deterministicSelfTest(): boolean {
-  return process.env.TRADINGAGENTS_WEB_ENGINE_SELF_TEST === "1";
+  return TEST_HARNESS;
 }
 
 function appHome(): string {
@@ -74,15 +76,29 @@ function analysisType(value: unknown): "report" | "comprehensive" {
 }
 
 function allowTestEndpoint(url: URL): boolean {
-  return process.env.TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT === "1" &&
-    (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  return TEST_HARNESS &&
+    (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
+    url.username === "" && url.password === "" && url.search === "" && url.hash === "";
 }
 
 function modelEndpoint(value: unknown): URL {
-  const url = new URL(text(value, "baseURL"));
-  const isBedrock = url.protocol === "https:" &&
-    /^bedrock-(?:runtime|mantle)\.[a-z0-9-]+\.amazonaws\.com$/.test(url.hostname);
+  const raw = text(value, "baseURL");
+  const url = new URL(raw);
+  const runtime = /^bedrock-runtime\.[a-z]{2}(?:-[a-z0-9]+)+-[0-9]\.amazonaws\.com$/;
+  const mantle = /^bedrock-mantle\.[a-z]{2}(?:-[a-z0-9]+)+-[0-9]\.api\.aws$/;
+  const expectedPath = runtime.test(url.hostname)
+    ? "/openai/v1"
+    : mantle.test(url.hostname)
+    ? "/v1"
+    : undefined;
+  const normalizedPath = url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname;
+  const canonical = expectedPath === undefined ? undefined : `https://${url.hostname}${normalizedPath}`;
+  const isBedrock = url.protocol === "https:" && expectedPath !== undefined &&
+    normalizedPath === expectedPath && url.username === "" && url.password === "" &&
+    url.port === "" && url.search === "" && url.hash === "" && !url.hostname.endsWith(".") &&
+    raw === raw.trim() && (raw === canonical || raw === `${canonical}/`);
   if (!isBedrock && !allowTestEndpoint(url)) throw new Error("unsupported model endpoint");
+  if (isBedrock) return new URL(`https://${url.hostname}${normalizedPath}`);
   return url;
 }
 
@@ -371,6 +387,10 @@ async function handle(command: Command): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  if (process.argv.length > 3 ||
+    (process.argv[2] !== undefined && process.argv[2] !== "self-test" && process.argv[2] !== TEST_HARNESS_ARGUMENT)) {
+    throw new Error("unsupported command-line argument");
+  }
   if (process.argv[2] === "self-test") {
     await handle({ command: "self-test" });
     return;

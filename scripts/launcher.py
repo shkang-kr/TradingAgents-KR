@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import importlib.util
 import json
 import os
 import secrets
@@ -22,6 +23,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+_environment_spec = importlib.util.spec_from_file_location(
+    "tradingagents_runtime_environment",
+    ROOT / "app" / "tradingagents_web" / "runtime_environment.py",
+)
+if _environment_spec is None or _environment_spec.loader is None:
+    raise RuntimeError("runtime environment policy is unavailable")
+_environment_module = importlib.util.module_from_spec(_environment_spec)
+_environment_spec.loader.exec_module(_environment_module)
+RuntimeEnvironmentError = _environment_module.RuntimeEnvironmentError
+child_environment = _environment_module.child_environment
+
 START_SCRIPT = ROOT / "start.sh"
 HEALTH_URL = "http://127.0.0.1:8765/health"
 HOST = "127.0.0.1"
@@ -139,10 +151,11 @@ def write_state(path: Path, value: dict[str, object]) -> None:
 
 def process_command(pid: int) -> str | None:
     result = subprocess.run(
-        ["ps", "-p", str(pid), "-o", "command="],
+        ["/bin/ps", "-p", str(pid), "-o", "command="],
         capture_output=True,
         text=True,
         check=False,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
     )
     if result.returncode != 0:
         return None
@@ -237,10 +250,14 @@ def start(runtime: Path, state_path: Path) -> None:
     log_descriptor = private_open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     token = secrets.token_hex(16)
     try:
+        environment = child_environment(state_home(), include_browser=True)
+    except RuntimeEnvironmentError as error:
+        raise LauncherError(str(error)) from error
+    try:
         process = subprocess.Popen(
             [str(START_SCRIPT), "--managed", token],
             cwd=ROOT,
-            env=os.environ.copy(),
+            env=environment,
             stdin=subprocess.DEVNULL,
             stdout=log_descriptor,
             stderr=subprocess.STDOUT,

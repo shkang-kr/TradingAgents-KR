@@ -33,7 +33,7 @@ def test_launchers_are_portable_local_and_executable() -> None:
     assert os.access(ROOT / "start.sh", os.X_OK)
     assert os.access(ROOT / "start.command", os.X_OK)
     assert os.access(ROOT / "scripts" / "ensure_engine.sh", os.X_OK)
-    assert 'ROOT_DIR=$(CDPATH=\'\' cd -- "$(dirname -- "$0")" && pwd)' in start
+    assert 'ROOT_DIR=$(CDPATH=\'\' cd -- "$(/usr/bin/dirname -- "$0")" && pwd)' in start
     assert 'exec "$ROOT_DIR/start"' in wrapper
     assert '"$PYTHON" -m venv "$ROOT_DIR/.venv"' in start
     assert "sys.version_info[:2] != (3, 11)" in start
@@ -42,6 +42,13 @@ def test_launchers_are_portable_local_and_executable() -> None:
     assert "127.0.0.1:8765/health" in start
     assert 'trap on_signal INT TERM HUP' in start
     assert "start_new_session=True" in launcher
+    assert '["/bin/ps", "-p"' in launcher
+    assert 'env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}' in launcher
+    assert "/usr/bin/uname -s" in start and "/usr/bin/uname -m" in start
+    assert "/bin/sleep 0.1" in start
+    assert '/usr/bin/open "$URL"' in start
+    assert "TRADINGAGENTS_WEB_ENGINE_SELF_TEST" in start
+    assert "TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT" in start
     assert "TradingAgents-KR Web" in launcher
     assert '"Library" / "Application Support" / "TradingAgents Web"' in launcher
     assert 'runtime / "tradingagents-web.log"' in launcher
@@ -61,11 +68,25 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
     release = tmp_path / "release"
     scripts = release / "scripts"
     fake_bin = release / "fake-bin"
+    trusted_bin = release / "trusted-bin"
     scripts.mkdir(parents=True)
     fake_bin.mkdir()
+    trusted_bin.mkdir()
+    shutil.copytree(ROOT / "app", release / "app")
     shutil.copy2(ROOT / "start", release / "start")
+    background = (release / "start").read_text()
+    (release / "start").write_text(
+        background.replace(
+            "PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'",
+            f"PATH='{trusted_bin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'",
+        )
+    )
+    (trusted_bin / "python3.11").symlink_to(sys.executable)
     shutil.copy2(ROOT / "scripts" / "launcher.py", scripts / "launcher.py")
-    (fake_bin / "python3.11").symlink_to(sys.executable)
+    markers = {name: fake_bin / f"{name}-called" for name in ("python3.11", "ps", "dirname")}
+    for name, marker in markers.items():
+        (fake_bin / name).write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 99\n")
+        (fake_bin / name).chmod(0o755)
     fake_server = release / "fake_server.py"
     fake_server.write_text(
         "from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n"
@@ -82,7 +103,8 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
     start_script.write_text(
         "#!/bin/sh\n"
         "set -eu\n"
-        "ROOT_DIR=$(CDPATH='' cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
+        "ROOT_DIR=$(CDPATH='' cd -- \"$(/usr/bin/dirname -- \"$0\")\" && pwd)\n"
+        "/usr/bin/env > \"$ROOT_DIR/child-environment.txt\"\n"
         "SERVER_PID=''\n"
         "cleanup() {\n"
         "  if [ -n \"$SERVER_PID\" ] && kill -0 \"$SERVER_PID\" 2>/dev/null; then\n"
@@ -92,7 +114,7 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
         "}\n"
         "trap 'cleanup; exit 130' INT TERM HUP\n"
         "trap cleanup EXIT\n"
-        "\"$FAKE_SERVER_PYTHON\" \"$ROOT_DIR/fake_server.py\" &\n"
+        f"\"{sys.executable}\" \"$ROOT_DIR/fake_server.py\" &\n"
         "SERVER_PID=$!\n"
         "wait \"$SERVER_PID\"\n",
         encoding="utf-8",
@@ -104,7 +126,10 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
     environment = os.environ.copy()
     environment.update(
         PATH=f"{fake_bin}{os.pathsep}{environment['PATH']}",
-        FAKE_SERVER_PYTHON=sys.executable,
+        HTTPS_PROXY="http://proxy.invalid",
+        PIP_INDEX_URL="https://packages.invalid",
+        TRADINGAGENTS_WEB_ENGINE_SELF_TEST="1",
+        TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT="1",
         TRADINGAGENTS_WEB_HOME=str(state_home),
     )
     try:
@@ -127,6 +152,17 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
         assert len(state["token"]) == 32
         assert process_state.stat().st_mode & 0o077 == 0
         assert log.stat().st_mode & 0o077 == 0
+        child_environment = (release / "child-environment.txt").read_text()
+        assert "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\n" in child_environment
+        assert f"TRADINGAGENTS_WEB_HOME={state_home}\n" in child_environment
+        for name in (
+            "HTTPS_PROXY",
+            "PIP_INDEX_URL",
+            "TRADINGAGENTS_WEB_ENGINE_SELF_TEST",
+            "TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT",
+        ):
+            assert f"{name}=" not in child_environment
+        assert not any(marker.exists() for marker in markers.values())
 
         duplicate = subprocess.run(
             [str(release / "start")],
@@ -181,42 +217,22 @@ def test_background_start_duplicate_stop_and_stale_state(tmp_path: Path) -> None
         )
 
 
-def test_release_launcher_rejects_unsupported_hosts_before_setup(tmp_path: Path) -> None:
-    for os_name, architecture in (
-        ("Darwin", "x86_64"),
-        ("Linux", "x86_64"),
-        ("Linux", "aarch64"),
-    ):
-        release = tmp_path / f"release-{os_name}-{architecture}"
-        fake_bin = release / "fake-bin"
-        fake_bin.mkdir(parents=True)
-        shutil.copy2(ROOT / "start.sh", release / "start.sh")
-        marker = release / "python-called"
-        (fake_bin / "uname").write_text(
-            "#!/bin/sh\n"
-            f"case \"$1\" in -s) printf '%s\\n' '{os_name}' ;; -m) printf '%s\\n' '{architecture}' ;; esac\n"
-        )
-        (fake_bin / "python3.11").write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 99\n")
-        (fake_bin / "uname").chmod(0o755)
-        (fake_bin / "python3.11").chmod(0o755)
-
-        environment = os.environ.copy()
-        environment["PATH"] = f"{fake_bin}{os.pathsep}{environment['PATH']}"
-        result = subprocess.run(
-            [str(release / "start.sh")],
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=10,
-            env=environment,
-        )
-
-        assert result.returncode != 0
-        assert "macOS Apple Silicon 전용" in result.stderr
-        assert "darwin-arm64" in result.stderr
-        assert not marker.exists()
-        assert not (release / ".venv").exists()
-
+def test_release_shell_entrypoints_fix_packaged_system_commands() -> None:
+    scripts = {
+        "start": (ROOT / "start").read_text(),
+        "start.command": (ROOT / "start.command").read_text(),
+        "start.sh": (ROOT / "start.sh").read_text(),
+        "ensure_engine.sh": (ROOT / "scripts" / "ensure_engine.sh").read_text(),
+    }
+    for source in scripts.values():
+        assert "PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'" in source
+        assert "/usr/bin/dirname" in source
+    assert "/usr/bin/uname -s" in scripts["start.sh"]
+    assert "/usr/bin/uname -m" in scripts["start.sh"]
+    assert "/bin/sleep 0.1" in scripts["start.sh"]
+    assert '/usr/bin/open "$URL"' in scripts["start.sh"]
+    assert "TRADINGAGENTS_WEB_ENGINE_SELF_TEST" in scripts["start.sh"]
+    assert "TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT" in scripts["start.sh"]
 
 def test_missing_release_engine_fails_without_external_search(tmp_path: Path) -> None:
     release = tmp_path / "TradingAgents Web release"

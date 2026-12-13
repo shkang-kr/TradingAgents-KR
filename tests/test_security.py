@@ -3,6 +3,8 @@
 
 from pathlib import Path
 
+import pytest
+from endpoint_cases import REJECTED_ENDPOINTS
 from fastapi.testclient import TestClient
 from tradingagents_web.app import ORIGIN, REQUEST_HEADER, create_app
 from tradingagents_web.bridge import BridgeError, validate_event_envelope
@@ -15,6 +17,15 @@ class RejectingVerifier:
 
     def verify_model(self, candidate: str, base_url: str, model: str) -> None:
         raise BridgeError("rejected")
+
+
+class RecordingVerifier(RejectingVerifier):
+    def __init__(self) -> None:
+        self.called = False
+
+    def verify_model(self, candidate: str, base_url: str, model: str) -> None:
+        self.called = True
+        super().verify_model(candidate, base_url, model)
 
 
 class SavingVerifier:
@@ -115,6 +126,25 @@ def test_validation_errors_do_not_echo_body(monkeypatch, tmp_path: Path) -> None
         )
     assert response.status_code == 422
     assert sentinel not in response.text
+
+
+@pytest.mark.parametrize("endpoint", REJECTED_ENDPOINTS)
+def test_malicious_endpoint_never_reaches_credential_verifier(
+    monkeypatch, tmp_path: Path, endpoint: str
+) -> None:
+    sentinel = "sentinel-model-secret"
+    verifier = RecordingVerifier()
+    with client(monkeypatch, tmp_path, verifier=verifier) as local:
+        local.get("/api/settings")
+        response = local.post(
+            "/api/settings/model",
+            json={"candidate": sentinel, "base_url": endpoint, "model": "openai.gpt-5"},
+            headers=mutation_headers(),
+        )
+    assert response.status_code == 422
+    assert sentinel not in response.text
+    assert verifier.called is False
+    assert not (tmp_path / "credentials.json").exists()
 
 
 def test_sensitive_coordination_fields_are_rejected_without_reflection(capsys) -> None:

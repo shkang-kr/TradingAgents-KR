@@ -61,6 +61,7 @@ TREE_FILES = (
     "app/tradingagents_web/private_file.py",
     "app/tradingagents_web/report_contract.py",
     "app/tradingagents_web/research.py",
+    "app/tradingagents_web/runtime_environment.py",
     "app/tradingagents_web/settings.py",
     "app/tradingagents_web/static/app.js",
     "app/tradingagents_web/static/icons.svg",

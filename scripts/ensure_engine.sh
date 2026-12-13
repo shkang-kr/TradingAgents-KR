@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 set -eu
 
-ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+export PATH
+ROOT_DIR=$(CDPATH='' cd -- "$(/usr/bin/dirname -- "$0")/.." && pwd)
 ENGINE="$ROOT_DIR/engine/dist-bin/tradingagents-web-engine"
 
 if [ -x "$ENGINE" ]; then

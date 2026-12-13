@@ -3,14 +3,47 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 
 from .private_file import read_private_json, write_private_json
 
 MASK = "••••••••"
+REGION_LABEL = r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]"
+BEDROCK_ENDPOINTS = (
+    (rf"bedrock-runtime\.{REGION_LABEL}\.amazonaws\.com", "/openai/v1"),
+    (rf"bedrock-mantle\.{REGION_LABEL}\.api\.aws", "/v1"),
+)
+
+
+def normalize_bedrock_endpoint(value: object) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다")
+    parsed = urlsplit(value)
+    host = parsed.hostname or ""
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다") from error
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.netloc != host
+        or host.endswith(".")
+    ):
+        raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다")
+    path = parsed.path.removesuffix("/")
+    if not any(re.fullmatch(pattern, host) and path == expected for pattern, expected in BEDROCK_ENDPOINTS):
+        raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다")
+    return f"https://{host}{path}"
 
 
 class TauricCandidate(BaseModel):
@@ -29,15 +62,10 @@ class ModelCandidate(TauricCandidate):
     base_url: HttpUrl
     model: str = Field(min_length=1, max_length=200)
 
-    @field_validator("base_url")
+    @field_validator("base_url", mode="before")
     @classmethod
-    def bedrock_only(cls, value: HttpUrl) -> HttpUrl:
-        host = value.host or ""
-        if value.scheme != "https" or not host.startswith(
-            ("bedrock-runtime.", "bedrock-mantle.")
-        ) or not host.endswith(".amazonaws.com"):
-            raise ValueError("Amazon Bedrock HTTPS 엔드포인트만 사용할 수 있습니다")
-        return value
+    def bedrock_only(cls, value: object) -> str:
+        return normalize_bedrock_endpoint(value)
 
 
 class PdfPreferences(BaseModel):

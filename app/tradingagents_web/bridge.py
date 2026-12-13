@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .report_contract import ReportContractError, validate_structured_report
+from .runtime_environment import RuntimeEnvironmentError, child_environment
 
 
 class BridgeError(RuntimeError):
@@ -48,21 +48,32 @@ SENSITIVE_COORDINATION_FIELDS = frozenset(
 
 
 class EngineBridge:
-    def __init__(self, home: Path, executable: Path | None = None) -> None:
+    def __init__(
+        self,
+        home: Path,
+        executable: Path | None = None,
+        *,
+        test_harness: bool = False,
+    ) -> None:
         root = Path(__file__).resolve().parents[2]
         self.home = home
         self.executable = executable or root / "engine" / "dist-bin" / "tradingagents-web-engine"
+        self.test_harness = test_harness
         self._processes: set[asyncio.subprocess.Process] = set()
 
     def _environment(self) -> dict[str, str]:
-        environment = os.environ.copy()
-        environment["TRADINGAGENTS_WEB_HOME"] = str(self.home)
-        return environment
+        try:
+            return child_environment(self.home)
+        except RuntimeEnvironmentError as error:
+            raise BridgeError(str(error)) from error
+
+    def _argv(self) -> list[str]:
+        return [str(self.executable), *(["--test-harness"] if self.test_harness else [])]
 
     def _request(self, payload: dict[str, Any], secret: str | None = None) -> dict[str, Any]:
         try:
             process = subprocess.run(
-                [str(self.executable)],
+                self._argv(),
                 input=json.dumps(payload, ensure_ascii=False) + "\n",
                 text=True,
                 capture_output=True,
@@ -127,7 +138,7 @@ class EngineBridge:
         }
         try:
             process = await asyncio.create_subprocess_exec(
-                str(self.executable),
+                *self._argv(),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

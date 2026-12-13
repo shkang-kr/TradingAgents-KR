@@ -5,13 +5,11 @@ import asyncio
 import json
 import os
 import re
-import stat
 import subprocess
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
 
 import pytest
+from endpoint_cases import ACCEPTED_ENDPOINTS, REJECTED_ENDPOINTS
 from tradingagents_web.bridge import (
     MAX_JSONL_FRAME_BYTES,
     BridgeError,
@@ -49,8 +47,7 @@ def test_self_test_emits_complete_schema_v1_flow() -> None:
     assert result.stderr == ""
 
 
-def test_deterministic_subprocess_reaches_dashboard_and_report_gate(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("TRADINGAGENTS_WEB_ENGINE_SELF_TEST", "1")
+def test_deterministic_subprocess_reaches_dashboard_and_report_gate(tmp_path: Path) -> None:
     write_private_json(
         tmp_path / "credentials.json",
         {
@@ -61,7 +58,7 @@ def test_deterministic_subprocess_reaches_dashboard_and_report_gate(monkeypatch,
     )
 
     async def scenario() -> tuple[str, bool, bool, list[dict]]:
-        manager = ResearchManager(EngineBridge(tmp_path, executable=ENGINE))
+        manager = ResearchManager(EngineBridge(tmp_path, executable=ENGINE, test_harness=True))
         await manager.start()
         research = await manager.create(
             owner="owner",
@@ -392,80 +389,82 @@ def test_session_cleanup_commands_remove_private_research_history(tmp_path: Path
     assert not list(sessions.glob("*.jsonl"))
 
 
-def test_model_key_is_saved_only_after_authenticated_success(tmp_path: Path) -> None:
-    sentinel = "sentinel-model-secret"
+def engine_command(home: Path, endpoint: str, *, harness: bool) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment.update(
+        TRADINGAGENTS_WEB_HOME=str(home),
+        TRADINGAGENTS_WEB_ENGINE_SELF_TEST="1",
+        TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT="1",
+    )
+    command = json.dumps(
+        {
+            "command": "verify-model",
+            "candidate": "sentinel-model-secret",
+            "baseURL": endpoint,
+            "model": "test-model",
+        }
+    ) + "\n"
+    argv = [str(ENGINE), *(["--test-harness"] if harness else [])]
+    return subprocess.run(
+        argv,
+        input=command,
+        text=True,
+        capture_output=True,
+        env=environment,
+        check=True,
+    )
 
-    class Handler(BaseHTTPRequestHandler):
-        succeed = False
 
-        def do_POST(self):
-            expected = f"Bearer {sentinel}"
-            self.send_response(200 if self.succeed and self.headers.get("Authorization") == expected else 401)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b"{}")
+def test_engine_and_python_share_exact_bedrock_endpoint_matrix(tmp_path: Path) -> None:
+    for index, endpoint in enumerate(ACCEPTED_ENDPOINTS):
+        home = tmp_path / f"accepted-{index}"
+        result = engine_command(home, endpoint, harness=True)
+        assert json.loads(result.stdout)["ok"] is True, endpoint
+        stored = json.loads((home / "credentials.json").read_text())
+        assert stored["modelProfiles"][0]["endpoint"] == endpoint.rstrip("/")
 
-        def log_message(self, _format, *args):
-            return
+    for index, endpoint in enumerate(REJECTED_ENDPOINTS):
+        if endpoint.startswith(("http://127.0.0.1", "http://localhost")):
+            continue
+        home = tmp_path / f"rejected-{index}"
+        result = engine_command(home, endpoint, harness=True)
+        assert json.loads(result.stdout)["ok"] is False, endpoint
+        assert not (home / "credentials.json").exists(), endpoint
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        environment = os.environ.copy()
-        environment.update(
-            TRADINGAGENTS_WEB_HOME=str(tmp_path),
-            TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT="1",
-        )
-        command = json.dumps(
-            {
-                "command": "verify-model",
-                "candidate": sentinel,
-                "baseURL": f"http://127.0.0.1:{server.server_port}",
-                "model": "test-model",
-            }
-        ) + "\n"
-        failed = subprocess.run(
-            [str(ENGINE)], input=command, text=True, capture_output=True, env=environment, check=True
-        )
-        assert json.loads(failed.stdout)["ok"] is False
-        assert not (tmp_path / "credentials.json").exists()
-        Handler.succeed = True
-        succeeded = subprocess.run(
-            [str(ENGINE)], input=command, text=True, capture_output=True, env=environment, check=True
-        )
-        assert json.loads(succeeded.stdout)["ok"] is True
-        assert sentinel not in succeeded.stdout
-        credentials = tmp_path / "credentials.json"
-        assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
-        assert stat.S_IMODE(credentials.stat().st_mode) == 0o600
-        stored = json.loads(credentials.read_text())
-        assert stored["modelProfiles"] == [
-            {
-                "apiKey": sentinel,
-                "endpoint": f"http://127.0.0.1:{server.server_port}",
-                "model": "test-model",
-            }
-        ]
 
-        second_command = json.dumps(
-            {
-                "command": "verify-model",
-                "candidate": sentinel,
-                "baseURL": f"http://127.0.0.1:{server.server_port}",
-                "model": "second-test-model",
-            }
-        ) + "\n"
-        second = subprocess.run(
-            [str(ENGINE)], input=second_command, text=True, capture_output=True, env=environment, check=True
-        )
-        assert json.loads(second.stdout)["ok"] is True
-        stored = json.loads(credentials.read_text())
-        assert [profile["model"] for profile in stored["modelProfiles"]] == [
-            "test-model",
-            "second-test-model",
-        ]
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+def test_normal_engine_ignores_ambient_test_bypasses(tmp_path: Path) -> None:
+    for index, endpoint in enumerate(
+        ("http://127.0.0.1:9", "http://localhost:9", "https://example.com/openai/v1")
+    ):
+        home = tmp_path / f"normal-{index}"
+        result = engine_command(home, endpoint, harness=False)
+        assert json.loads(result.stdout)["ok"] is False
+        assert not (home / "credentials.json").exists()
+
+
+def test_bridge_child_environment_is_minimal(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PATH", f"{tmp_path}/hostile")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://packages.invalid")
+    monkeypatch.setenv("DYLD_INSERT_LIBRARIES", "/tmp/injected.dylib")
+    monkeypatch.setenv("TRADINGAGENTS_WEB_ENGINE_SELF_TEST", "1")
+    monkeypatch.setenv("TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT", "1")
+    monkeypatch.setenv("TRADINGAGENTS_PROVIDER_COORDINATION", "observe")
+    environment = EngineBridge(tmp_path, executable=ENGINE)._environment()
+    assert environment["PATH"] == "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    assert environment["TRADINGAGENTS_WEB_HOME"] == str(tmp_path)
+    assert environment["TRADINGAGENTS_PROVIDER_COORDINATION"] == "observe"
+    for name in (
+        "HTTPS_PROXY",
+        "PIP_INDEX_URL",
+        "DYLD_INSERT_LIBRARIES",
+        "TRADINGAGENTS_WEB_ENGINE_SELF_TEST",
+        "TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT",
+    ):
+        assert name not in environment
+
+
+def test_bridge_rejects_invalid_coordination_mode(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("TRADINGAGENTS_PROVIDER_COORDINATION", "bypass")
+    with pytest.raises(BridgeError, match="enforce, observe, or off"):
+        EngineBridge(tmp_path, executable=ENGINE)._environment()

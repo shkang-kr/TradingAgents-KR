@@ -238,7 +238,27 @@ def build_and_verify_clean_source(source: Path, destination: Path) -> Path:
     assert_source_manifest(destination)
     environment = os.environ.copy()
     environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    environment["PIP_CONFIG_FILE"] = os.devnull
+    environment["npm_config_audit"] = "false"
     environment["PLAYWRIGHT_BROWSERS_PATH"] = str(destination / ".playwright")
+    run_checked([sys.executable, "-m", "venv", ".runtime-venv"], cwd=destination, environment=environment)
+    runtime_python = str(destination / ".runtime-venv" / "bin" / "python")
+    run_checked(
+        [runtime_python, "-m", "pip", "install", "-r", "requirements.lock"],
+        cwd=destination,
+        environment=environment,
+    )
+    run_checked([runtime_python, "-m", "pip", "check"], cwd=destination, environment=environment)
+    closure_check = (
+        "import importlib.metadata as m, pathlib; "
+        "canon=lambda value: value.lower().replace('_','-'); "
+        "locked={canon(line.split('==',1)[0]) for line in pathlib.Path('requirements.lock').read_text().splitlines() if '==' in line}; "
+        "installed={canon(item.metadata['Name']) for item in m.distributions()}-{'pip','setuptools'}; "
+        "assert installed == locked, (sorted(installed-locked), sorted(locked-installed))"
+    )
+    run_checked([runtime_python, "-c", closure_check], cwd=destination, environment=environment)
+    shutil.rmtree(destination / ".runtime-venv")
+
     run_checked([sys.executable, "-m", "venv", ".venv"], cwd=destination, environment=environment)
     python = str(destination / ".venv" / "bin" / "python")
     run_checked(
@@ -246,7 +266,17 @@ def build_and_verify_clean_source(source: Path, destination: Path) -> Path:
         cwd=destination,
         environment=environment,
     )
-    run_checked(["npm", "--prefix", "engine", "ci", "--ignore-scripts"], cwd=destination, environment=environment)
+    run_checked([python, "-m", "pip", "check"], cwd=destination, environment=environment)
+    run_checked(
+        ["npm", "--prefix", "engine", "ci", "--ignore-scripts", "--no-audit"],
+        cwd=destination,
+        environment=environment,
+    )
+    run_checked(
+        ["npm", "--prefix", "engine", "ls", "cross-spawn", "--all"],
+        cwd=destination,
+        environment=environment,
+    )
     run_checked(["node", "engine/node_modules/bun/install.js"], cwd=destination, environment=environment)
     run_checked(
         ["npm", "--prefix", "engine", "run", "compile", "--", "--target", "current"],
@@ -659,13 +689,27 @@ def run_acceptance(source: Path, archive: Path) -> None:
         extract_with_modes(archive, extraction)
         release = extraction / prefix
         launcher = release / "start"
+        subprocess.run([sys.executable, "-m", "venv", str(release / ".venv")], check=True)
         if not os.access(launcher, os.X_OK) or not os.access(release / ENGINE, os.X_OK):
             raise AssertionError("release launcher or engine is not executable")
+        hostile_bin = temporary / "hostile-bin"
+        hostile_bin.mkdir()
+        hostile_markers: list[Path] = []
+        for name in ("dirname", "uname", "sleep", "open", "ps", "python3.11", "python3"):
+            marker = hostile_bin / f"{name}-called"
+            hostile_markers.append(marker)
+            command = hostile_bin / name
+            command.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 99\n", encoding="utf-8")
+            command.chmod(0o755)
         environment = os.environ.copy()
         environment.update(
             HOME=str(clean_home),
+            PATH=f"{hostile_bin}{os.pathsep}{environment['PATH']}",
+            HTTPS_PROXY="http://proxy.invalid",
+            PIP_INDEX_URL="https://packages.invalid",
             TRADINGAGENTS_WEB_HOME=str(state_home),
             TRADINGAGENTS_WEB_ENGINE_SELF_TEST="1",
+            TRADINGAGENTS_WEB_TEST_ALLOW_ENDPOINT="1",
             TRADINGAGENTS_WEB_NO_BROWSER="1",
             TRADINGAGENTS_WEB_OPEN_BROWSER="0",
             PYTHONUNBUFFERED="1",
@@ -691,6 +735,11 @@ def run_acceptance(source: Path, archive: Path) -> None:
                 raise AssertionError("launcher process state mode is not 0600")
             if stat.S_IMODE(log_path.stat().st_mode) != 0o600:
                 raise AssertionError("launcher log mode is not 0600")
+            if (state_home / "credentials.json").exists():
+                raise AssertionError("normal packaged launch honored a test-only credential bypass")
+            called = [marker.name for marker in hostile_markers if marker.exists()]
+            if called:
+                raise AssertionError(f"packaged launch resolved commands through hostile PATH: {called}")
             duplicate = subprocess.run(
                 [str(launcher)],
                 cwd=release,
@@ -702,15 +751,6 @@ def run_acceptance(source: Path, archive: Path) -> None:
             )
             if duplicate.returncode == 0 or "already running" not in duplicate.stderr:
                 raise AssertionError("background launcher did not reject a duplicate start")
-            report_evidence = configure_and_drive_ui(temporary)
-            credentials = state_home / "credentials.json"
-            if stat.S_IMODE(state_home.stat().st_mode) != 0o700:
-                raise AssertionError("state directory mode is not 0700")
-            if stat.S_IMODE(credentials.stat().st_mode) != 0o600:
-                raise AssertionError("credential file mode is not 0600")
-            locations = secret_locations([release, state_home, clean_home, log_path])
-            if set(locations) != {credentials.resolve()}:
-                raise AssertionError(f"sentinel credential leaked: {locations}")
         finally:
             stopped = subprocess.run(
                 [str(launcher), "stop"],
@@ -723,6 +763,52 @@ def run_acceptance(source: Path, archive: Path) -> None:
             )
             if stopped.returncode != 0:
                 raise AssertionError(f"background launcher did not stop: {stopped.stderr}")
+        deadline = time.monotonic() + 5
+        while port_is_open() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if port_is_open():
+            raise AssertionError("./start stop did not close port 8765")
+        if process_state.exists():
+            raise AssertionError("launcher process state remained after stop")
+
+        harness_log = temporary / "release-test-harness.log"
+        harness_environment = {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": str(clean_home),
+            "TMPDIR": str(temporary),
+            "LANG": os.environ.get("LANG", "C"),
+            "TRADINGAGENTS_WEB_HOME": str(state_home),
+            "TRADINGAGENTS_RELEASE_ROOT": str(release),
+            "PYTHONUNBUFFERED": "1",
+        }
+        with harness_log.open("wb") as output:
+            harness = subprocess.Popen(
+                [str(release / ".venv" / "bin" / "python"), str(clean_source / "tests" / "release_test_harness.py")],
+                cwd=release,
+                env=harness_environment,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                wait_for_health()
+                assert_loopback_listener()
+                report_evidence = configure_and_drive_ui(temporary)
+                credentials = state_home / "credentials.json"
+                if stat.S_IMODE(state_home.stat().st_mode) != 0o700:
+                    raise AssertionError("state directory mode is not 0700")
+                if stat.S_IMODE(credentials.stat().st_mode) != 0o600:
+                    raise AssertionError("credential file mode is not 0600")
+                locations = secret_locations([release, state_home, clean_home, log_path, harness_log])
+                if set(locations) != {credentials.resolve()}:
+                    raise AssertionError(f"sentinel credential leaked: {locations}")
+            finally:
+                harness.terminate()
+                try:
+                    harness.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    harness.kill()
+                    harness.wait(timeout=5)
         deadline = time.monotonic() + 5
         while port_is_open() and time.monotonic() < deadline:
             time.sleep(0.1)
