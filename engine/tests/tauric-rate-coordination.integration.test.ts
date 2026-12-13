@@ -265,6 +265,44 @@ describe("Tauric physical request coordination", () => {
     expect(calls).toBe(3);
   });
 
+  test("cancels a no-context application request while it waits for quota", async () => {
+    let calls = 0;
+    const baseUrl = fakeServer(() => {
+      calls += 1;
+      return Response.json(account);
+    });
+    const dataDir = await temp();
+    const { applications, coordinator } = client(dataDir, baseUrl, {
+      targetRequestsPerMinute: 1,
+      windowMs: 300,
+      minSpacingMs: 0,
+    });
+    await applications.account();
+
+    const controller = new AbortController();
+    const started = performance.now();
+    const pending = applications.account({ signal: controller.signal }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    let registered = false;
+    for (let check = 0; check < 50; check += 1) {
+      if ((await coordinator.store.inspect())?.tickets.length === 1) {
+        registered = true;
+        break;
+      }
+      await Bun.sleep(10);
+    }
+    expect(registered).toBe(true);
+
+    controller.abort();
+    expect(await pending).toBeInstanceOf(DataError);
+    expect(performance.now() - started).toBeLessThan(250);
+    expect((await coordinator.store.inspect())?.tickets).toHaveLength(0);
+    await Bun.sleep(350);
+    expect(calls).toBe(1);
+  });
+
   test("preserves the pre-coordinator Tauric 429 mapping when no coordinator is supplied", async () => {
     let calls = 0;
     const baseUrl = fakeServer(() => {

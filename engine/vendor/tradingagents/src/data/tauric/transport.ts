@@ -121,15 +121,20 @@ export class TauricTransport {
         const active = await coordinator;
         const context = currentCoordinationContext();
         const url = new URL(request.url);
+        const fallbackScope = {
+          lane: "tauric-background",
+          deadlineAt: Date.now() + active.policy.requiredMaxWaitMs + REQUEST_MS.tauric,
+        };
+        const contextSignal = context?.scope.signal;
+        const signal = contextSignal
+          ? AbortSignal.any([contextSignal, request.signal])
+          : request.signal;
         const result = await active.dispatch(
           {
             method: request.method,
             path: url.pathname,
             idempotency: classifyIdempotency(request.method, url.pathname),
-            scope: context?.scope ?? {
-              lane: "tauric-background",
-              deadlineAt: Date.now() + active.policy.requiredMaxWaitMs + REQUEST_MS.tauric,
-            },
+            scope: { ...(context?.scope ?? fallbackScope), signal },
             ...(context?.onState ? { onState: context.onState } : {}),
           },
           ({ signal }) => send(signal),
