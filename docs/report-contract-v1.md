@@ -2,7 +2,7 @@
 
 > 이 문서는 과거 schema v1의 의미를 그대로 기록합니다. 현재 판정 대시보드와 보고서 생성 gate를 포함한 계약은 [리서치 판정 및 구조화 보고서 계약 v2](report-contract-v2.md)를 따릅니다.
 
-TradingAgents Web은 승인된 분석 결과를 자유 형식 Markdown이나 HTML로 표시하지 않습니다. 엔진이 `schema_version: 1` 구조를 만들고 검증한 뒤, 브라우저와 PDF가 같은 필드와 같은 출처 목록을 정해진 순서로 렌더링합니다.
+TradingAgents-KR Web v1.0은 승인된 분석 결과를 자유 형식 Markdown이나 HTML로 표시하지 않습니다. 엔진이 `schema_version: 1` 구조를 만들고 검증한 뒤, 브라우저와 PDF가 같은 필드와 같은 출처 목록을 정해진 순서로 렌더링합니다.
 
 ## 분석 유형과 보고서 형식
 

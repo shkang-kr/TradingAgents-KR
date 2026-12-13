@@ -99,14 +99,16 @@ def test_license_pairs_and_attribution_are_complete() -> None:
         "engine/vendor/tradingagents/src/models/openai-compatible.ts",
         "engine/vendor/tradingagents/src/models/providers.ts",
     }
-    modified_section = notice.split("The following inherited Tauric files contain TradingAgents Web modifications:", 1)[1].split(
-        "The following coordination files", 1
-    )[0]
-    created_section = notice.split("The following coordination files", 1)[1].split(
-        "The files engine/vendor/tradingagents/src/models", 1
-    )[0]
-    assert {line.removeprefix("- ") for line in modified_section.splitlines() if line.startswith("- ")} == modified
-    assert {line.removeprefix("- ") for line in created_section.splitlines() if line.startswith("- ")} == created
+    for phrase in (
+        "Fork-to-Web modifications",
+        "loopback-only FastAPI",
+        "verified GPT-5.x/6.x catalog",
+        "OpenAI-compatible Responses flows",
+        "structured A/C report contracts",
+        "reproducible Apple Silicon packaging",
+        '"Modified by TradingAgents Web contributors"',
+    ):
+        assert phrase in notice
     for relative in modified:
         source = (ROOT / relative).read_text()
         assert "Copyright 2026 Tauric Research" in source
@@ -127,7 +129,7 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     assert package["name"] == "tradingagents-kr-web-engine"
     assert package["version"] == "1.0.0" == (ROOT / "VERSION").read_text().strip()
     assert package["private"] is True
-    assert package["description"] == "Private engine bridge for TradingAgents-KR Web"
+    assert package["description"] == "Amazon Bedrock Responses engine for TradingAgents-KR Web v1.0"
     assert package["repository"]["url"] == "https://github.com/shkang-kr/TradingAgents-KR.git"
     assert lock["name"] == package["name"] and lock["version"] == package["version"]
     assert lock["packages"][""]["name"] == package["name"]
@@ -183,8 +185,8 @@ def test_runtime_locks_close_known_dependency_gaps() -> None:
 def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     readme = (ROOT / "README.md").read_text()
     assert readme.startswith("# TradingAgents-KR Web v1.0\n")
-    assert "v1.0.0의 공식 지원 환경" in readme
-    assert "tradingagents-kr-web-<버전>-darwin-arm64.zip" in readme
+    assert "v1.0.0의 유일한 지원 환경" in readme
+    assert "tradingagents-kr-web-1.0.0-darwin-arm64.zip" in readme
     required = (
         "GitHub Release 압축 파일",
         "Python 설치 또는 업그레이드",
@@ -194,7 +196,7 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "start.command",
         "Tauric API Key",
         "Amazon Bedrock API Key",
-        "중지, 다시 시작, 업데이트, 제거",
+        "중지, 다시 시작, 업데이트, 백업, 제거",
         "보안과 개인정보 보호",
         "체크섬 확인",
         "문제 해결",
@@ -203,7 +205,11 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "127.0.0.1:8765",
         "GitHub Pages는 이 애플리케이션의 런타임이 아닙니다",
         "macOS Apple Silicon",
-        "향후 지원 계획",
+        "Source code (zip)",
+        "credentials.json",
+        "provider-coordination/",
+        "Control-클릭",
+        "wheel hash",
         "리포트 만들기",
         "종합 분석",
         "형식 A",
@@ -227,14 +233,15 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "Tauric 요청 조정",
         "정확한 60초 구간당 최대 48회",
         "TRADINGAGENTS_PROVIDER_COORDINATION=enforce|observe|off",
-        "목표치는 분당 1~50회",
-        "재시도는 0~3회",
         "다른 컴퓨터나 다른 Tauric 클라이언트를 제어하지 못합니다",
         "tradingagents-web.log",
         "tradingagents-web-engine",
         "X-TradingAgents-Web-Request",
         "charset-normalizer==3.5.3",
         "bedrock-mantle.<리전>.api.aws/v1",
+        "OpenAI-compatible **Responses API**",
+        "openai.gpt-6.2-sol",
+        "Chat Completions `max_tokens`",
         "ad-hoc 서명",
         "notarization이 없습니다",
     )
@@ -245,6 +252,16 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     interface = (ROOT / "app" / "tradingagents_web" / "static" / "index.html").read_text()
     assert "<title>TradingAgents-KR Web</title>" in interface
     assert 'aria-label="TradingAgents-KR Web 홈">TradingAgents-KR Web</a>' in interface
+    assert "OpenAI-compatible Responses API" in interface
+    for model in (
+        "openai.gpt-5",
+        "openai.gpt-5-mini",
+        "openai.gpt-6-luna",
+        "openai.gpt-6.1-terra",
+        "openai.gpt-6.2-astra",
+        "openai.gpt-6.2-sol",
+    ):
+        assert f'value="{model}"' in interface
     app_source = (ROOT / "app" / "tradingagents_web" / "app.py").read_text()
     assert 'title="TradingAgents-KR Web"' in app_source
     assert "미국 증권을 심층 분석합니다." in readme
@@ -407,3 +424,101 @@ def test_publishable_text_has_no_machine_specific_path() -> None:
         text = path.read_text(errors="ignore")
         local_home = "/" + "Users" + "/" + "kangsh"
         assert local_home not in text, path
+
+
+def test_public_release_docs_and_archive_manifest_are_complete() -> None:
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    credits = (ROOT / "CREDITS.md").read_text()
+    release_notes = (ROOT / "docs" / "releases" / "v1.0.0.md").read_text()
+    release_builder = (ROOT / "scripts" / "build_release.py").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+
+    for phrase in (
+        "## [1.0.0]",
+        "Apple Silicon macOS",
+        "ad-hoc",
+        "notarization",
+        "기존 한국 주식 CLI 구현과 문서",
+    ):
+        assert phrase in changelog
+    for phrase in (
+        "647ae8b7dde9571767a466cae08fe4290ef58f22",
+        "ce0aa456419800c29325516f984fc55a9a8f14dd",
+        "GPT-5.x/6.x model catalog",
+        "Chat Completions `max_tokens`",
+        "THIRD_PARTY_LICENSES",
+    ):
+        assert phrase in credits
+    for phrase in (
+        "# TradingAgents-KR Web v1.0.0",
+        "tradingagents-kr-web-1.0.0-darwin-arm64.zip",
+        "Source code (zip)",
+        "GPT-5.x/6.x",
+        "Chat Completions `max_tokens`",
+        "openai.gpt-6.2-sol",
+        "http://127.0.0.1:8765/",
+        "SHA256SUMS",
+        "Control-클릭",
+        "Security → Report a vulnerability",
+        "실제 provider와 실제 키",
+        "LICENSE`, `NOTICE`와 `THIRD_PARTY_LICENSES/",
+    ):
+        assert phrase in release_notes
+    assert "ZIP 크기와 SHA-256은 이 문서 안에 고정하지 않습니다" in release_notes
+    assert '"CHANGELOG.md"' in release_builder
+    assert '"CREDITS.md"' in release_builder
+    assert '"docs/releases/v1.0.0.md"' in release_builder
+    assert '--notes-file "docs/releases/v${VERSION}.md"' in workflow
+
+
+def test_legacy_korean_cli_tree_and_guidance_are_absent() -> None:
+    legacy_paths = (
+        "README.ko.md",
+        "README.ja.md",
+        "README.zh.md",
+        ".env.example",
+        "main.py",
+        "pyproject.toml",
+        "requirements.txt",
+        "llm.txt",
+        "cli",
+        "tradingagents",
+        "examples",
+        "skill-ports",
+        "SECURITY_PUBLIC_RELEASE_CHECKLIST.md",
+        "docs/api-keys.ko.md",
+        "docs/configuration.ko.md",
+        "scripts/run_self_loop.py",
+    )
+    for relative in legacy_paths:
+        assert not (ROOT / relative).exists(), relative
+
+    public_files = (
+        ROOT / "README.md",
+        ROOT / "SECURITY.md",
+        ROOT / "CODE_OF_CONDUCT.md",
+        ROOT / "docs" / "report-contract-v1.md",
+        ROOT / "docs" / "report-contract-v2.md",
+        ROOT / ".github" / "workflows" / "ci.yml",
+        ROOT / ".github" / "workflows" / "release.yml",
+        ROOT / "start.sh",
+    )
+    stale_phrases = (
+        "README.ko.md",
+        "python main.py",
+        "tradingagents doctor",
+        "TRADINGAGENTS_LLM_PROVIDER",
+        "KIS_APP_KEY",
+        "DART_API_KEY",
+        "NAVER_CLIENT_ID",
+        "run_self_loop.py",
+        "release-notes-v0.1.0",
+        "Darwin-x86_64",
+        "Linux-x86_64",
+        "Linux-aarch64",
+        "xdg-open",
+    )
+    for path in public_files:
+        text = path.read_text()
+        for phrase in stale_phrases:
+            assert phrase not in text, (path, phrase)

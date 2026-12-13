@@ -28,6 +28,36 @@ establish GitHub fork-account metadata. The current Web runtime separately
 vendors Tauric TypeScript source; the available evidence does not show that the
 Korean parent revision's Python runtime files are included in the Web runtime.
 
+Fork-to-Web modifications
+
+The current tracked source and release contain only the TradingAgents-KR Web
+v1.0 product, its build/test/release support, and required legal material. Git
+history preserves the removed Korean-market Python CLI, KIS/DART/ECOS/Naver
+configuration, subscription-CLI integrations, examples, skills, and
+multilingual legacy documentation.
+
+The Web redevelopment made these broad changes:
+
+- replaced the prior command-line application with a loopback-only FastAPI and
+  browser interface, detached launcher, owner-private state, and PDF output;
+- added user review and approval of plans, structured A/C report contracts,
+  an adjudication dashboard, and explicit report generation;
+- added a first-page verified GPT-5.x/6.x catalog, exact Amazon Bedrock
+  Runtime/Mantle endpoint validation, and tool/reasoning-capable
+  OpenAI-compatible Responses flows instead of the incompatible Chat
+  Completions `max_tokens` path; integrated Tauric research data with shared
+  request coordination;
+- added Korean browser/PDF presentation, credential/session lifecycle,
+  loopback request controls, endpoint validation, bounded child environments,
+  deterministic release tests, and reproducible Apple Silicon packaging; and
+- removed compatibility with the prior Korean CLI entrypoints and settings.
+
+Modified Tauric-derived files retain their upstream copyright, Apache-2.0
+SPDX identifier, and a prominent "Modified by TradingAgents Web contributors"
+marker. First-party Web files use the corresponding contributor copyright and
+Apache-2.0 SPDX identifier. The historic contributor label is a legal
+attribution, not the current product name.
+
 Inherited Korea-market notices are preserved without modification in:
 
 - THIRD_PARTY_LICENSES/TradingAgents-KR-LICENSE
@@ -39,43 +69,6 @@ TradingAgents derived source
 This product includes source derived from TradingAgents v1.0.2.
 Copyright 2026 Tauric Research. Licensed under the Apache License 2.0.
 A license copy is in THIRD_PARTY_LICENSES/TradingAgents-LICENSE.
-
-The following inherited Tauric files contain TradingAgents Web modifications:
-
-- engine/vendor/tradingagents/src/agents/loop.ts
-- engine/vendor/tradingagents/src/agents/prompts.ts
-- engine/vendor/tradingagents/src/cli/main.tsx
-- engine/vendor/tradingagents/src/cli/subcommands.ts
-- engine/vendor/tradingagents/src/cli/transcript-state.ts
-- engine/vendor/tradingagents/src/config/credentials.ts
-- engine/vendor/tradingagents/src/config/env.ts
-- engine/vendor/tradingagents/src/config/settings.ts
-- engine/vendor/tradingagents/src/contracts/citations.ts
-- engine/vendor/tradingagents/src/contracts/events.ts
-- engine/vendor/tradingagents/src/contracts/limits.ts
-- engine/vendor/tradingagents/src/data/tauric/transport.ts
-- engine/vendor/tradingagents/src/engine/delegation.ts
-- engine/vendor/tradingagents/src/engine/engine.ts
-- engine/vendor/tradingagents/src/engine/factory.ts
-- engine/vendor/tradingagents/src/tools/evidence-store.ts
-- engine/vendor/tradingagents/src/tools/tool.ts
-
-The following coordination files were created for the Web redevelopment and
-are not attributed as Tauric source modifications:
-
-- engine/vendor/tradingagents/src/data/coordination/context.ts
-- engine/vendor/tradingagents/src/data/coordination/coordinator.ts
-- engine/vendor/tradingagents/src/data/coordination/identity.ts
-- engine/vendor/tradingagents/src/data/coordination/index.ts
-- engine/vendor/tradingagents/src/data/coordination/policies.ts
-- engine/vendor/tradingagents/src/data/coordination/store.ts
-- engine/vendor/tradingagents/src/data/coordination/types.ts
-
-The files engine/vendor/tradingagents/src/models/openai-compatible.ts and
-engine/vendor/tradingagents/src/models/providers.ts retain Tauric attribution;
-the Web redevelopment did not modify their upstream Responses API content.
-The Web bridge and composition around the vendored source are original files
-under engine/src and engine/scripts.
 
 Bundled third-party components
 

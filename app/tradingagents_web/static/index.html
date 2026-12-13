@@ -23,7 +23,7 @@
       <div class="hero-copy">
         <p class="eyebrow">INDEPENDENT MARKET INTELLIGENCE</p>
         <h1 id="hero-title">미국 증권을<br>심층 분석합니다.</h1>
-        <p class="dek">종목이나 시장 질문을 입력하세요. TradingAgents가 조사 계획을 먼저 제안하고, 승인한 범위대로 분석합니다.</p>
+        <p class="dek">종목이나 시장 질문을 입력하세요. TradingAgents가 조사 계획을 먼저 제안하고, 승인한 범위대로 분석합니다. Amazon Bedrock의 OpenAI-compatible Responses API와 검증된 GPT-5.x/6.x 모델을 사용합니다.</p>
       </div>
 
       <form class="question-card" id="research-form">
@@ -191,13 +191,20 @@
             <button class="primary" type="submit">키 저장 및 연결 확인</button>
           </form>
           <form class="connection-card" id="model-form">
-            <div class="card-title"><div><h3>Amazon Bedrock</h3><p>OpenAI Responses API 모델 추론</p></div><span class="badge" id="bedrock-status">연결 필요</span></div>
+            <div class="card-title"><div><h3>Amazon Bedrock</h3><p>OpenAI-compatible Responses API · tool/reasoning 모델</p></div><span class="badge" id="bedrock-status">연결 필요</span></div>
             <label for="model-key">Bedrock API Key</label>
             <input id="model-key" type="password" minlength="8" maxlength="4096" autocomplete="new-password" placeholder="키를 붙여넣으세요">
             <label for="endpoint">Endpoint</label>
             <input id="endpoint" type="url" required value="https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1">
             <label for="settings-model">확인할 모델</label>
-            <select id="settings-model"><option value="openai.gpt-5">GPT-5</option><option value="openai.gpt-5-mini">GPT-5 Mini</option></select>
+            <select id="settings-model">
+              <option value="openai.gpt-5">GPT-5</option>
+              <option value="openai.gpt-5-mini">GPT-5 Mini</option>
+              <option value="openai.gpt-6-luna">GPT-6 Luna</option>
+              <option value="openai.gpt-6.1-terra">GPT-6.1 Terra</option>
+              <option value="openai.gpt-6.2-astra">GPT-6.2 Astra</option>
+              <option value="openai.gpt-6.2-sol">GPT-6.2 Sol</option>
+            </select>
             <button class="primary" type="submit">키 저장 및 연결 확인</button>
           </form>
           <form class="connection-card" id="pdf-form">

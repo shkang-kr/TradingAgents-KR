@@ -1,5 +1,7 @@
 # Third-party notices
 
+This directory contains legal and provenance material bundled with TradingAgents-KR Web v1.0. The inherited Korean files document repository lineage; they do not describe a supported legacy CLI or current runtime behavior. Current product credits are in the repository root `CREDITS.md`, and product modifications are summarized in the root `NOTICE`.
+
 ## TradingAgents and Korean repository lineage
 
 - Upstream project: TradingAgents v1.0.2

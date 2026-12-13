@@ -31,17 +31,9 @@ esac
 
 OS=$(/usr/bin/uname -s)
 ARCH=$(/usr/bin/uname -m)
-if [ -e "$ROOT_DIR/.git" ]; then
-    case "$OS-$ARCH" in
-        Darwin-arm64|Darwin-x86_64|Linux-x86_64|Linux-aarch64) ;;
-        *)
-            printf '지원하지 않는 운영체제 또는 CPU입니다: %s %s\n' "$OS" "$ARCH" >&2
-            exit 1
-            ;;
-    esac
-elif [ "$OS-$ARCH" != 'Darwin-arm64' ]; then
-    printf '이 배포 파일은 macOS Apple Silicon 전용입니다: %s %s\n' "$OS" "$ARCH" >&2
-    printf '%s\n' 'darwin-arm64용 GitHub Release 압축 파일은 다른 플랫폼에서 실행할 수 없습니다.' >&2
+if [ "$OS-$ARCH" != 'Darwin-arm64' ]; then
+    printf 'TradingAgents-KR Web v1.0은 macOS Apple Silicon 전용입니다: %s %s\n' "$OS" "$ARCH" >&2
+    printf '%s\n' 'darwin-arm64용 GitHub Release와 source development는 다른 platform에서 지원하지 않습니다.' >&2
     exit 1
 fi
 
@@ -153,11 +145,7 @@ URL='http://127.0.0.1:8765/'
 printf 'TradingAgents-KR Web이 %s 에서 실행 중입니다.\n' "$URL"
 printf '%s\n' '종료하려면 Ctrl+C를 누르세요.'
 if [ "${TRADINGAGENTS_WEB_NO_BROWSER:-0}" != '1' ] && [ "${TRADINGAGENTS_WEB_OPEN_BROWSER:-1}" != '0' ]; then
-    if [ "$OS" = 'Darwin' ]; then
-        /usr/bin/open "$URL" >/dev/null 2>&1 || true
-    elif command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$URL" >/dev/null 2>&1 || true
-    fi
+    /usr/bin/open "$URL" >/dev/null 2>&1 || true
 fi
 
 wait "$SERVER_PID"

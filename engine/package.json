@@ -2,7 +2,7 @@
   "name": "tradingagents-kr-web-engine",
   "version": "1.0.0",
   "private": true,
-  "description": "Private engine bridge for TradingAgents-KR Web",
+  "description": "Amazon Bedrock Responses engine for TradingAgents-KR Web v1.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
