@@ -11,3 +11,13 @@ dist/
 playwright-report/
 test-results/
 .agents/
+
+# Local credentials and runtime state
+.env
+credentials.json
+settings.json
+state/
+sessions/
+reports/
+launcher/
+.coverage
