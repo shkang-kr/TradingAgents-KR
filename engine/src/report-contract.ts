@@ -242,8 +242,6 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
   const failed_steps: PlanOutcome[] = [];
   const capped_steps: PlanOutcome[] = [];
 
-  const referenceForText = (text: string): PlanReference | undefined =>
-    approved.find((reference) => reference.text === text);
   const agentOrigin = (
     event: TraceEvent,
   ): { detail: string; references: PlanReference[] } | undefined => {
@@ -276,10 +274,10 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
         approved = steps.map((step, index) => ({ id: `plan-step-${index + 1}`, text: step.text }));
       }
       latest = steps;
-      active = steps
-        .filter((step) => step.status === "active")
-        .map((step) => referenceForText(step.text))
-        .filter((reference): reference is PlanReference => reference !== undefined);
+      active = steps.flatMap((step, index) => {
+        const reference = approved[index];
+        return step.status === "active" && reference ? [reference] : [];
+      });
       continue;
     }
     if (event.type === "tool.called" && typeof event.call === "string") {
@@ -333,8 +331,8 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
 
   const completed_steps: PlanOutcome[] = [];
   const skipped_steps: PlanOutcome[] = [];
-  latest.forEach((step) => {
-    const reference = referenceForText(step.text);
+  latest.forEach((step, index) => {
+    const reference = approved[index];
     if (!reference) return;
     if (step.status === "done") {
       completed_steps.push(outcome(reference, step.text, null, "조사 에이전트", "리서치 실행"));

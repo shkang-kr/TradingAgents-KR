@@ -161,7 +161,7 @@ describe("schema-v2 adjudication contract", () => {
     ]);
   });
 
-  test("matches Python semantics for parallel activity origins", () => {
+  test("matches Python semantics for parallel activity origins with repeated step text", () => {
     const execution = derivePlanExecution(parallelPlanFixture.events);
     expect(execution).toEqual(parallelPlanFixture.expected_plan_execution);
     expect(execution.failed_steps.map((item) => item.plan_step_id)).toEqual([

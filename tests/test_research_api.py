@@ -352,7 +352,7 @@ def test_mixed_adjudication_is_ready_before_report_and_uses_actual_events(monkey
         assert client.get(f"/api/research/{research_id}/pdf").status_code == 200
 
 
-def test_parallel_plan_fixture_matches_typescript_and_reaches_adjudication(
+def test_parallel_plan_with_repeated_text_matches_typescript_and_reaches_adjudication(
     monkeypatch, tmp_path: Path
 ) -> None:
     fixture = json.loads(
