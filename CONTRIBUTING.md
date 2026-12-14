@@ -16,7 +16,7 @@ Apple Silicon macOS, Python 3.11, Node.js 22 이상, npm과 ShellCheck가 필요
 - 브라우저 출력은 DOM `textContent` 같은 안전한 텍스트 sink를 사용합니다.
 - 새 의존성은 꼭 필요한 경우에만 정확한 버전으로 lock 파일에 기록하고 라이선스를 확인합니다.
 - TradingAgents 파생 파일을 수정하면 Apache-2.0 변경 고지와 NOTICE의 파일 목록을 갱신합니다.
-- Release 문서를 바꾸면 `CHANGELOG.md`, 현재 `docs/releases/v1.0.1.md`와 `scripts/build_release.py`의 manifest가 일치하는지 확인합니다.
+- Release 문서를 바꾸면 `CHANGELOG.md`, 현재 `docs/releases/v1.0.2.md`와 `scripts/build_release.py`의 manifest가 일치하는지 확인합니다.
 
 ## 확인 명령
 
@@ -31,8 +31,8 @@ Release manifest를 바꿨다면 Apple Silicon Mac에서 엔진을 컴파일하�
 ```sh
 npm --prefix engine run compile -- --target darwin-arm64
 .venv/bin/python scripts/build_release.py --target darwin-arm64
-.venv/bin/python scripts/verify_release.py dist/tradingagents-kr-web-1.0.1-darwin-arm64.zip
-.venv/bin/python scripts/acceptance.py --source . --archive dist/tradingagents-kr-web-1.0.1-darwin-arm64.zip
+.venv/bin/python scripts/verify_release.py dist/tradingagents-kr-web-1.0.2-darwin-arm64.zip
+.venv/bin/python scripts/acceptance.py --source . --archive dist/tradingagents-kr-web-1.0.2-darwin-arm64.zip
 (cd dist && shasum -a 256 -c SHA256SUMS)
 ```
 

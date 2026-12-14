@@ -127,7 +127,7 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     package = json.loads((ROOT / "engine" / "package.json").read_text())
     lock = json.loads((ROOT / "engine" / "package-lock.json").read_text())
     assert package["name"] == "tradingagents-kr-web-engine"
-    assert package["version"] == "1.0.1" == (ROOT / "VERSION").read_text().strip()
+    assert package["version"] == "1.0.2" == (ROOT / "VERSION").read_text().strip()
     assert package["private"] is True
     assert package["description"] == "Amazon Bedrock Responses engine for TradingAgents-KR Web v1.0"
     assert package["repository"]["url"] == "https://github.com/shkang-kr/TradingAgents-KR.git"
@@ -184,9 +184,9 @@ def test_runtime_locks_close_known_dependency_gaps() -> None:
 
 def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     readme = (ROOT / "README.md").read_text()
-    assert readme.startswith("# TradingAgents-KR Web v1.0.1\n")
-    assert "v1.0.1의 유일한 지원 환경" in readme
-    assert "tradingagents-kr-web-1.0.1-darwin-arm64.zip" in readme
+    assert readme.startswith("# TradingAgents-KR Web v1.0.2\n")
+    assert "v1.0.2의 유일한 지원 환경" in readme
+    assert "tradingagents-kr-web-1.0.2-darwin-arm64.zip" in readme
     required = (
         "GitHub Release 압축 파일",
         "Python 설치 또는 업그레이드",
@@ -354,6 +354,11 @@ def test_report_contract_v2_documents_adjudication_gate_and_safe_rendering() -> 
         "`textContent`",
         "ReportLab",
         "PDF endpoint는 gate 전 요청에 `409`",
+        "한 줄 요약 판정",
+        "문장 종결 부호가 1개 이하",
+        "정확한 원문을 `text`와 `original_text`에 보존",
+        "안정된 단조 증가 시작 순서",
+        "종료 이벤트 도착 순서와 무관하게",
     )
     for phrase in required:
         assert phrase in contract
@@ -431,11 +436,13 @@ def test_publishable_text_has_no_machine_specific_path() -> None:
 def test_public_release_docs_and_archive_manifest_are_complete() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text()
     credits = (ROOT / "CREDITS.md").read_text()
-    release_notes = (ROOT / "docs" / "releases" / "v1.0.1.md").read_text()
+    release_notes = (ROOT / "docs" / "releases" / "v1.0.2.md").read_text()
+    historical_v101 = (ROOT / "docs" / "releases" / "v1.0.1.md").read_text()
     release_builder = (ROOT / "scripts" / "build_release.py").read_text()
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
 
     for phrase in (
+        "## [1.0.2]",
         "## [1.0.1]",
         "Apple Silicon macOS",
         "ad-hoc",
@@ -452,8 +459,8 @@ def test_public_release_docs_and_archive_manifest_are_complete() -> None:
     ):
         assert phrase in credits
     for phrase in (
-        "# TradingAgents-KR Web v1.0.1",
-        "tradingagents-kr-web-1.0.1-darwin-arm64.zip",
+        "# TradingAgents-KR Web v1.0.2",
+        "tradingagents-kr-web-1.0.2-darwin-arm64.zip",
         "Source code (zip)",
         "GPT-5.x/6.x",
         "Chat Completions `max_tokens`",
@@ -465,13 +472,20 @@ def test_public_release_docs_and_archive_manifest_are_complete() -> None:
         "Security → Report a vulnerability",
         "실제 provider와 실제 키",
         "LICENSE`, `NOTICE`와 `THIRD_PARTY_LICENSES/",
+        "report_schema_mismatch",
+        "265.976초",
+        "top-level timeout",
+        "global.openai.gpt-5.6-sol",
     ):
         assert phrase in release_notes
     assert "ZIP 크기와 SHA-256은 이 문서 안에 고정하지 않습니다" in release_notes
+    assert "# TradingAgents-KR Web v1.0.1" in historical_v101
+    assert "tradingagents-kr-web-1.0.1-darwin-arm64.zip" in historical_v101
     assert '"CHANGELOG.md"' in release_builder
     assert '"CREDITS.md"' in release_builder
     assert '"docs/releases/v1.0.0.md"' in release_builder
     assert '"docs/releases/v1.0.1.md"' in release_builder
+    assert '"docs/releases/v1.0.2.md"' in release_builder
     assert '--notes-file "docs/releases/v${VERSION}.md"' in workflow
 
 

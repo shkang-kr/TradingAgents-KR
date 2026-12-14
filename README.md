@@ -1,4 +1,4 @@
-# TradingAgents-KR Web v1.0.1
+# TradingAgents-KR Web v1.0.2
 
 미국 증권을 심층 분석합니다. 종목 또는 자연어 질문과 결과 유형(리포트 또는 종합 분석)을 고르면 TradingAgents가 조사 계획을 먼저 제안합니다. 범위를 수정하고 승인하면 원래 TradingAgents의 에이전트·도구 구조로 분석합니다. 분석이 끝나면 계획 실행과 조사 결과 판정을 대시보드에서 확인하고, 사용자가 보고서 생성 버튼을 누른 뒤 결과와 인용 자료를 한국어 PDF로 받을 수 있습니다.
 
@@ -10,9 +10,9 @@
 
 ## 가장 쉬운 설치: GitHub Release 압축 파일
 
-v1.0.1의 유일한 지원 환경은 **Apple Silicon Mac(`darwin-arm64`)과 Python 3.11**입니다. Intel Mac, Windows, Linux와 여러 사용자가 함께 쓰는 컴퓨터는 지원하지 않습니다.
+v1.0.2의 유일한 지원 환경은 **Apple Silicon Mac(`darwin-arm64`)과 Python 3.11**입니다. Intel Mac, Windows, Linux와 여러 사용자가 함께 쓰는 컴퓨터는 지원하지 않습니다.
 
-1. 저장소의 [v1.0.1 GitHub Release](https://github.com/shkang-kr/TradingAgents-KR/releases/tag/v1.0.1)에서 사용자 지정 asset인 `tradingagents-kr-web-1.0.1-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
+1. 저장소의 [v1.0.2 GitHub Release](https://github.com/shkang-kr/TradingAgents-KR/releases/tag/v1.0.2)에서 사용자 지정 asset인 `tradingagents-kr-web-1.0.2-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
 2. GitHub가 자동으로 만드는 **Source code (zip)** 또는 **Source code (tar.gz)**는 실행용 패키지가 아닙니다. 독립 실행 엔진이 없는 소스 아카이브이므로 받지 마세요.
 3. 아래 [체크섬 확인](#체크섬-확인)을 수행합니다. `SHA256SUMS`가 최종 파일 크기와 SHA-256의 기준입니다.
 4. 원하는 폴더에 ZIP을 풉니다. 프로그램은 압축을 푼 그 자리에서 실행됩니다.
@@ -50,7 +50,7 @@ brew install python@3.11
 - **Amazon Bedrock API Key**: 사용할 AWS 계정의 Amazon Bedrock 콘솔에서 OpenAI 호환 API 키를 발급받습니다. 선택한 모델과 리전의 Bedrock 사용 권한이 필요합니다.
 - Bedrock Runtime Endpoint는 `https://bedrock-runtime.<리전>.amazonaws.com/openai/v1` 형식을 사용합니다.
 - Bedrock Mantle Endpoint는 `https://bedrock-mantle.<리전>.api.aws/v1` 형식을 사용합니다.
-- v1.0.1 설정 화면의 지원 catalog는 `openai.gpt-5`, `openai.gpt-5-mini`, `global.openai.gpt-5.6-sol`, `openai.gpt-6-luna`, `openai.gpt-6.1-terra`, `openai.gpt-6.2-astra`, `openai.gpt-6.2-sol`입니다. `global.openai.gpt-5.6-sol`은 기존에 검증되어 저장된 동일 ID profile이 실제 Responses 분석을 완료한 호환성 증거에 따라 catalog에 포함했습니다. 기존 profile은 endpoint와 credential metadata가 일치하면 그대로 유지되며 다시 입력할 필요가 없습니다. 해당 model ID가 선택한 계정과 region에서 실제로 제공되고 권한이 있는 경우에만 새 연결이 검증됩니다. 임의의 Bedrock 모델이나 모든 region의 동작을 보장하지 않습니다.
+- v1.0.2 설정 화면의 지원 catalog는 `openai.gpt-5`, `openai.gpt-5-mini`, `global.openai.gpt-5.6-sol`, `openai.gpt-6-luna`, `openai.gpt-6.1-terra`, `openai.gpt-6.2-astra`, `openai.gpt-6.2-sol`입니다. `global.openai.gpt-5.6-sol`은 기존에 검증되어 저장된 동일 ID profile이 실제 Responses 분석을 완료한 호환성 증거에 따라 catalog에 포함했습니다. 기존 profile은 endpoint와 credential metadata가 일치하면 그대로 유지되며 다시 입력할 필요가 없습니다. 해당 model ID가 선택한 계정과 region에서 실제로 제공되고 권한이 있는 경우에만 새 연결이 검증됩니다. 임의의 Bedrock 모델이나 모든 region의 동작을 보장하지 않습니다.
 - 두 endpoint 형식 모두 HTTPS, 단일 region label, 고정 path만 허용합니다. 사용자 정보, query, fragment, 명시적 port, 다른 AWS service나 추가 host label은 거부합니다.
 
 예를 들어 `us-east-1` Runtime에서 GPT-5 Mini를 검증하려면 설정 화면에 다음 공개값을 선택하고, API key는 password 입력란에만 붙여 넣습니다.
@@ -85,7 +85,7 @@ Bedrock API Key: <설정 화면에만 입력>
 - **리포트 만들기**는 형식 A 증권사 리서치 보고서로 만듭니다. 기업·티커·기준일·검증 모델, 핵심 지표, 투자 의견, 상승 요인, 핵심 위험, 출처 순서를 고정합니다.
 - **종합 분석**은 형식 C 기업 심층 분석으로 만듭니다. 요약, 기업 및 비즈니스 모델, 산업 및 경쟁, 실적 및 재무 상태, 가치 평가, 주가 및 기술적 분석, 촉매 및 위험, 모니터링 지표, 출처 순서를 고정합니다.
 
-현재 보고서는 schema version 2로 검증합니다. 과거 작업 기록의 semantic `APPROVED`는 코드 변경에 대한 독립 검토 승인이며, 조사 finding이 모두 채택되었다는 뜻이 아닙니다. 계획 실행 상태는 실제 이벤트에서 승인·완료·실패·제한·건너뜀으로 파생하고, 조사 결과는 근거·인용·계획 연결을 검사해 `accepted`(평가 채택), `rejected`(평가 거부), `unverified`(확인되지 않음)로 분류합니다. 모델은 자신의 주장을 채택으로 선언할 수 없습니다. 승인 순간 계획 단계에는 고정 ID를 부여하며, 실행 중 문구나 범위가 달라지면 기존 단계로 자동 치환하지 않고 수정된 계획을 다시 승인하도록 안내합니다. 화면 역할명은 기업 분석, 가격·정량 분석, 거시환경 분석, 위험 분석, 시나리오·논지 검증, 보고서 구성으로 통일합니다. 사용자가 표현한 “조사자에 의해 거부된 계획”은 제품에서 계획 실패와 구분해 **조사된 결과 중 평가 단계에서 거부된 항목**으로 표시하며, 거부한 평가 주체·단계와 사유를 함께 보여 줍니다.
+현재 보고서는 schema version 2로 검증합니다. 요약은 항상 첫 번째 요약 위치를 유지합니다. 한 줄·240자 이하·한국어 산문·문장 종결 부호 1개 이하 규칙을 벗어난 요약은 원문을 자르거나 고쳐 쓰지 않고 그 요약만 `rejected` 또는 `unverified`로 판정해 사유와 함께 안전하게 표시합니다. 나머지 고정 구조, 섹션, 인용과 근거 판정은 그대로 보존하며, JSON 또는 필수 구조가 잘못된 경우에만 fallback을 사용합니다. 과거 작업 기록의 semantic `APPROVED`는 코드 변경에 대한 독립 검토 승인이며, 조사 finding이 모두 채택되었다는 뜻이 아닙니다. 계획 실행 상태는 실제 이벤트에서 승인·완료·실패·제한·건너뜀으로 파생하고, 조사 결과는 근거·인용·계획 연결을 검사해 `accepted`(평가 채택), `rejected`(평가 거부), `unverified`(확인되지 않음)로 분류합니다. 모델은 자신의 주장을 채택으로 선언할 수 없습니다. 승인 순간 계획 단계에는 고정 ID를 부여하며, 실행 중 문구나 범위가 달라지면 기존 단계로 자동 치환하지 않고 수정된 계획을 다시 승인하도록 안내합니다. 화면 역할명은 기업 분석, 가격·정량 분석, 거시환경 분석, 위험 분석, 시나리오·논지 검증, 보고서 구성으로 통일합니다. 사용자가 표현한 “조사자에 의해 거부된 계획”은 제품에서 계획 실패와 구분해 **조사된 결과 중 평가 단계에서 거부된 항목**으로 표시하며, 거부한 평가 주체·단계와 사유를 함께 보여 줍니다.
 
 평가 채택 항목은 형식 A/C의 고정 섹션에 정상 표시합니다. 평가 거부 항목은 원문을 삭제하지 않고 원래 섹션에 취소선으로 남기며, 화면에서는 hover·키보드 focus·touch click으로 전체 원문, 거부 사유, 평가 주체·단계와 출처를 확인할 수 있습니다. PDF에는 취소선과 사유·단계를 함께 적습니다. 확인되지 않은 항목은 일반 섹션에서 빼고 보고서 맨 아래 `확인되지 않은 항목`에 사유, 출처, 계획 단계와 함께 한 번만 모읍니다. 브라우저와 PDF는 같은 최종 판정 payload와 citation mapping을 사용합니다.
 
@@ -196,7 +196,7 @@ Release 엔진은 **ad-hoc 서명**만 되어 있고 **Apple Developer ID 서명
 
 ### 분석 엔진이 없다고 표시됩니다
 
-macOS Apple Silicon용 Release가 맞는지 확인하세요. v1.0.1은 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
+macOS Apple Silicon용 Release가 맞는지 확인하세요. v1.0.2는 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
 
 ## 소스에서 개발 및 재빌드
 
@@ -264,6 +264,7 @@ Release 아카이브를 현재 플랫폼용으로 재빌드하려면 엔진 컴�
 
 - [변경 이력](CHANGELOG.md)
 - [Credits와 계보](CREDITS.md)
+- [v1.0.2 Release notes](docs/releases/v1.0.2.md)
 - [v1.0.1 Release notes](docs/releases/v1.0.1.md)
 - [v1.0.0 Release notes](docs/releases/v1.0.0.md)
 - [보안 정책과 비공개 취약점 신고](SECURITY.md)

@@ -38,6 +38,7 @@ TOP_LEVEL_FILES = (
     "SECURITY.md",
     "docs/releases/v1.0.0.md",
     "docs/releases/v1.0.1.md",
+    "docs/releases/v1.0.2.md",
     "docs/report-contract-v1.md",
     "docs/report-contract-v2.md",
     "requirements.lock",

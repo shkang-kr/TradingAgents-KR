@@ -1,6 +1,6 @@
 {
   "name": "tradingagents-kr-web-engine",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Amazon Bedrock Responses engine for TradingAgents-KR Web v1.0",
   "license": "Apache-2.0",

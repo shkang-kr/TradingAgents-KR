@@ -14,6 +14,21 @@
 - **hardening:** loopback bind, Host/Origin/cookie/header, exact Bedrock endpoint, restricted child environment, safe process ownership, pinned dependency closure와 clean-source acceptance를 적용했습니다.
 - **호환성:** 이전 KIS/DART/ECOS/Naver, Claude Code/Codex CLI, Notion export, `main.py`, `.env`와 한국 CLI 설정은 v1.0에서 지원하지 않습니다. 해당 구현과 설명은 Git history에만 남습니다.
 
+## [1.0.2]
+
+### 수정
+
+- 형식 A/C의 필수 최상위 구조와 섹션 검증은 그대로 유지하면서, 한 줄 요약의 문법 검사를 전체 보고서 거부가 아닌 요약 단위 판정으로 옮겼습니다. 규칙을 벗어난 요약은 원문을 자르거나 다시 쓰지 않고 해당 요약만 `rejected` 또는 `unverified`로 표시하며, 나머지 섹션과 인용·근거 판정을 보존합니다.
+- 같은 계획 단계에서 여러 도구 또는 에이전트가 실패하거나 제한될 때 종료 이벤트 도착 순서가 아니라 활동 시작 순서로 대표 결과를 선택합니다. TypeScript와 Python의 엄격한 `plan_execution` 일치 검사는 유지합니다.
+- 복구할 수 없는 보고서 구성 오류를 시작, provider, framing 실패와 구분하도록 owner-only 로그에 stage와 schema issue path/code/count만 포함하는 `report_schema_mismatch` 진단을 추가했습니다. 브라우저 오류는 일반 문구를 유지합니다.
+
+### 원인과 검증
+
+- 재현된 사용자 작업은 265.976초 뒤 `turn.completed`로 끝났으며 top-level timeout, cancellation 또는 deadline이 아니었습니다. 완료 뒤 두 문장 종결 부호가 포함된 145자 요약이 전체 TypeScript 보고서 schema를 거부해 일반 브라우저 오류가 나타났습니다. 개별 data call timeout은 비종결 상태로 함께 존재할 수 있습니다.
+- 두 문장 종결 부호를 가진 실제 형태의 형식 C, 역순 종료되는 실패·제한 활동, 완료 turn과 공존하는 `final_failure`/deadline 도구, 별도 SSE disconnect 문구를 결정적 fixture로 검증했습니다.
+- 실제 provider, 모델 또는 credential을 사용한 분석은 이번 Release 검증에서 실행하지 않았습니다. `global.openai.gpt-5.6-sol`을 포함한 기존 검증 catalog와 OpenAI-compatible Responses 흐름을 유지합니다.
+- 지원 범위는 Apple Silicon macOS, Python 3.11, 단일 사용자와 `127.0.0.1:8765` loopback이며 ad-hoc 서명과 notarization 미제공 조건도 그대로입니다.
+
 ## [1.0.1]
 
 ### 수정
