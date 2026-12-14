@@ -127,7 +127,7 @@ def test_license_pairs_and_attribution_are_complete() -> None:
     package = json.loads((ROOT / "engine" / "package.json").read_text())
     lock = json.loads((ROOT / "engine" / "package-lock.json").read_text())
     assert package["name"] == "tradingagents-kr-web-engine"
-    assert package["version"] == "1.0.0" == (ROOT / "VERSION").read_text().strip()
+    assert package["version"] == "1.0.1" == (ROOT / "VERSION").read_text().strip()
     assert package["private"] is True
     assert package["description"] == "Amazon Bedrock Responses engine for TradingAgents-KR Web v1.0"
     assert package["repository"]["url"] == "https://github.com/shkang-kr/TradingAgents-KR.git"
@@ -184,9 +184,9 @@ def test_runtime_locks_close_known_dependency_gaps() -> None:
 
 def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     readme = (ROOT / "README.md").read_text()
-    assert readme.startswith("# TradingAgents-KR Web v1.0\n")
-    assert "v1.0.0의 유일한 지원 환경" in readme
-    assert "tradingagents-kr-web-1.0.0-darwin-arm64.zip" in readme
+    assert readme.startswith("# TradingAgents-KR Web v1.0.1\n")
+    assert "v1.0.1의 유일한 지원 환경" in readme
+    assert "tradingagents-kr-web-1.0.1-darwin-arm64.zip" in readme
     required = (
         "GitHub Release 압축 파일",
         "Python 설치 또는 업그레이드",
@@ -241,6 +241,7 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
         "bedrock-mantle.<리전>.api.aws/v1",
         "OpenAI-compatible **Responses API**",
         "openai.gpt-6.2-sol",
+        "global.openai.gpt-5.6-sol",
         "Chat Completions `max_tokens`",
         "ad-hoc 서명",
         "notarization이 없습니다",
@@ -256,6 +257,7 @@ def test_beginner_korean_readme_covers_release_operation_and_privacy() -> None:
     for model in (
         "openai.gpt-5",
         "openai.gpt-5-mini",
+        "global.openai.gpt-5.6-sol",
         "openai.gpt-6-luna",
         "openai.gpt-6.1-terra",
         "openai.gpt-6.2-astra",
@@ -429,12 +431,12 @@ def test_publishable_text_has_no_machine_specific_path() -> None:
 def test_public_release_docs_and_archive_manifest_are_complete() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text()
     credits = (ROOT / "CREDITS.md").read_text()
-    release_notes = (ROOT / "docs" / "releases" / "v1.0.0.md").read_text()
+    release_notes = (ROOT / "docs" / "releases" / "v1.0.1.md").read_text()
     release_builder = (ROOT / "scripts" / "build_release.py").read_text()
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
 
     for phrase in (
-        "## [1.0.0]",
+        "## [1.0.1]",
         "Apple Silicon macOS",
         "ad-hoc",
         "notarization",
@@ -450,12 +452,13 @@ def test_public_release_docs_and_archive_manifest_are_complete() -> None:
     ):
         assert phrase in credits
     for phrase in (
-        "# TradingAgents-KR Web v1.0.0",
-        "tradingagents-kr-web-1.0.0-darwin-arm64.zip",
+        "# TradingAgents-KR Web v1.0.1",
+        "tradingagents-kr-web-1.0.1-darwin-arm64.zip",
         "Source code (zip)",
         "GPT-5.x/6.x",
         "Chat Completions `max_tokens`",
         "openai.gpt-6.2-sol",
+        "global.openai.gpt-5.6-sol",
         "http://127.0.0.1:8765/",
         "SHA256SUMS",
         "Control-클릭",
@@ -468,6 +471,7 @@ def test_public_release_docs_and_archive_manifest_are_complete() -> None:
     assert '"CHANGELOG.md"' in release_builder
     assert '"CREDITS.md"' in release_builder
     assert '"docs/releases/v1.0.0.md"' in release_builder
+    assert '"docs/releases/v1.0.1.md"' in release_builder
     assert '--notes-file "docs/releases/v${VERSION}.md"' in workflow
 
 

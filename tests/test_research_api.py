@@ -59,6 +59,95 @@ def configured_client(monkeypatch, tmp_path: Path, engine: FixtureEngine):
     )
 
 
+class ParallelPlanFixtureEngine(FixtureEngine):
+    def __init__(self, fixture: dict) -> None:
+        super().__init__()
+        self.fixture = fixture
+
+    async def stream_turn(
+        self, *, request_id, question, phase, analysis_type, model, session, on_event
+    ) -> str:
+        self.calls.append(
+            {
+                "request_id": request_id,
+                "question": question,
+                "phase": phase,
+                "analysis_type": analysis_type,
+                "model": model,
+                "session": session,
+            }
+        )
+        current_session = session or "parallel-plan-fixture-session"
+        turn = f"t{len(self.calls)}"
+        await on_event(
+            self._event(
+                current_session,
+                turn,
+                {"type": "turn.started", "question": question, "mode": "auto" if phase == "approve" else "plan"},
+            )
+        )
+        if phase == "plan":
+            self.last_plan_steps = [
+                {"text": text, "status": "pending"} for text in self.fixture["plan_steps"]
+            ]
+            await on_event(
+                self._event(
+                    current_session,
+                    turn,
+                    {"type": "plan.updated", "steps": copy.deepcopy(self.last_plan_steps)},
+                )
+            )
+            await on_event(
+                self._event(
+                    current_session,
+                    turn,
+                    {
+                        "type": "turn.completed",
+                        "answer": "조사 계획입니다.",
+                        "usage": {"inputTokens": 1, "outputTokens": 1},
+                        "durationMs": 1,
+                    },
+                )
+            )
+            return current_session
+
+        for raw_event in self.fixture["events"]:
+            event = copy.deepcopy(raw_event)
+            run = event.pop("event_run", None)
+            await on_event(self._event(current_session, turn, event, run=run))
+        report = structured_report_fixture(
+            analysis_type,
+            model["model"],
+            plan_texts=self.fixture["plan_steps"],
+        )
+        report["plan_execution"] = copy.deepcopy(self.fixture["expected_plan_execution"])
+        await on_event(
+            self._event(
+                current_session,
+                turn,
+                {
+                    "type": "turn.completed",
+                    "answer": "병렬 계획 회귀 fixture 결과입니다.",
+                    "report": report,
+                    "sources": [
+                        {
+                            "n": 1,
+                            "id": "e1",
+                            "tool": "fixture",
+                            "label": "결정적 fixture",
+                            "subject": "fixture",
+                            "source": "fixture",
+                            "asOf": "2026-01-02",
+                        }
+                    ],
+                    "usage": {"inputTokens": 2, "outputTokens": 2},
+                    "durationMs": 2,
+                },
+            )
+        )
+        return current_session
+
+
 def wait_for_state(client: TestClient, research_id: str, expected: str) -> dict:
     for _ in range(100):
         response = client.get(f"/api/research/{research_id}")
@@ -263,9 +352,33 @@ def test_mixed_adjudication_is_ready_before_report_and_uses_actual_events(monkey
         assert client.get(f"/api/research/{research_id}/pdf").status_code == 200
 
 
-def test_report_plan_outcomes_must_match_server_events(monkeypatch, tmp_path: Path) -> None:
+def test_parallel_plan_fixture_matches_typescript_and_reaches_adjudication(
+    monkeypatch, tmp_path: Path
+) -> None:
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "parallel-plan-activity.json").read_text()
+    )
+    engine = ParallelPlanFixtureEngine(fixture)
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        status = wait_for_state(client, research_id, "adjudication_ready")
+        assert status["adjudication_ready"] is True
+        final = stream_payloads(client, research_id)[-1]
+        assert final["state"] == "adjudication_ready"
+        assert final["adjudication"]["plan_execution"] == fixture["expected_plan_execution"]
+        assert not any(
+            event.get("type") == "web.error"
+            for event in stream_payloads(client, research_id)
+        )
+
+
+def test_report_plan_outcomes_must_match_server_events(monkeypatch, tmp_path: Path, caplog) -> None:
     engine = FixtureEngine()
     engine.mismatched_plan_execution = True
+    caplog.set_level("WARNING", logger="tradingagents_web.research")
     with configured_client(monkeypatch, tmp_path, engine) as client:
         client.get("/")
         research_id = start(client)
@@ -276,6 +389,16 @@ def test_report_plan_outcomes_must_match_server_events(monkeypatch, tmp_path: Pa
         assert research.adjudication is None
         assert research.report is None
         assert client.get(f"/api/research/{research_id}/pdf").status_code == 409
+    diagnostics = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "tradingagents_web.research"
+    ]
+    assert len(diagnostics) == 1
+    assert "reason=plan_execution_mismatch" in diagnostics[0]
+    assert "report_counts=" in diagnostics[0] and "manager_counts=" in diagnostics[0]
+    assert "보고서가 만든 다른 실행 결과" not in diagnostics[0]
+    assert "NVDA" not in diagnostics[0]
 
 
 def test_changed_execution_plan_returns_to_user_approval(monkeypatch, tmp_path: Path) -> None:

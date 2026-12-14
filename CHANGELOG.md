@@ -14,6 +14,24 @@
 - **hardening:** loopback bind, Host/Origin/cookie/header, exact Bedrock endpoint, restricted child environment, safe process ownership, pinned dependency closure와 clean-source acceptance를 적용했습니다.
 - **호환성:** 이전 KIS/DART/ECOS/Naver, Claude Code/Codex CLI, Notion export, `main.py`, `.env`와 한국 CLI 설정은 v1.0에서 지원하지 않습니다. 해당 구현과 설명은 Git history에만 남습니다.
 
+## [1.0.1]
+
+### 수정
+
+- 동시에 활성화된 여러 계획 단계에서 시작한 도구·에이전트의 원래 단계 ID를 모두 보존하고, 지연된 실패·제한 이벤트를 단계별로 결정적으로 중복 제거합니다.
+- TypeScript 보고서와 Python 연구 관리자의 엄격한 `plan_execution` 일치 검사를 유지하면서 병렬 계획 실행 의미를 일치시켰습니다.
+- 내부 계약 불일치를 credential, provider, packaging 실패와 구분할 수 있도록 owner-only launcher 로그에 항목 수만 포함하는 `plan_execution_mismatch` 진단 코드를 추가했습니다. 브라우저 오류 문구는 일반 문구를 유지합니다.
+
+### 모델과 호환성
+
+- 기존 저장 profile `global.openai.gpt-5.6-sol`이 실제 Bedrock Responses 분석을 완료한 증거에 따라 이 정확한 ID를 설정 catalog에 추가했습니다.
+- 기존 profile은 endpoint와 credential metadata가 일치하면 그대로 유지됩니다. 검증되지 않은 임의 모델은 catalog에 추가하지 않았습니다.
+
+### 검증과 배포
+
+- 세 개의 동시 활성 단계, 성공·실패·제한 활동, 계획 상태 변경 뒤 지연 종료, 중복 활동 증거를 포함한 TypeScript/Python 공용 회귀 fixture를 추가했습니다.
+- Apple Silicon macOS와 Python 3.11 지원 범위, loopback-only 실행, ad-hoc 서명 및 notarization 미제공 조건은 v1.0.0과 같습니다.
+
 ## [1.0.0]
 
 ### 추가

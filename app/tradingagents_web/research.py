@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import secrets
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -18,6 +19,22 @@ from .report_contract import ReportContractError, validate_structured_report
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 UNCONFIRMED_PLAN_STEP_REASON = "완료 여부를 확인할 수 없어 건너뛰었습니다."
+LOGGER = logging.getLogger(__name__)
+PLAN_EXECUTION_CATEGORIES = (
+    "approved_plan",
+    "completed_steps",
+    "failed_steps",
+    "capped_steps",
+    "skipped_steps",
+)
+
+
+def _plan_execution_counts(value: object) -> dict[str, int]:
+    data = value if isinstance(value, dict) else {}
+    return {
+        category: len(items) if isinstance((items := data.get(category)), list) else 0
+        for category in PLAN_EXECUTION_CATEGORIES
+    }
 
 
 def _utf8_safe(value: Any) -> Any:
@@ -391,6 +408,12 @@ class ResearchManager:
                 plan_execution = self._derive_plan_execution(research)
                 report_plan = held_report.get("plan_execution")
                 if report_plan != plan_execution:
+                    LOGGER.warning(
+                        "research_engine_failure reason=plan_execution_mismatch "
+                        "report_counts=%s manager_counts=%s",
+                        _plan_execution_counts(report_plan),
+                        _plan_execution_counts(plan_execution),
+                    )
                     raise BridgeError("조사 계획 실행 결과와 보고서 연결이 일치하지 않습니다")
                 research.answer = held_answer
                 research.report = held_report

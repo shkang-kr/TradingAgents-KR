@@ -1,5 +1,4 @@
-# TradingAgents-KR Web v1.0
-# TradingAgents-KR Web v1.0
+# TradingAgents-KR Web v1.0.1
 
 미국 증권을 심층 분석합니다. 종목 또는 자연어 질문과 결과 유형(리포트 또는 종합 분석)을 고르면 TradingAgents가 조사 계획을 먼저 제안합니다. 범위를 수정하고 승인하면 원래 TradingAgents의 에이전트·도구 구조로 분석합니다. 분석이 끝나면 계획 실행과 조사 결과 판정을 대시보드에서 확인하고, 사용자가 보고서 생성 버튼을 누른 뒤 결과와 인용 자료를 한국어 PDF로 받을 수 있습니다.
 
@@ -11,9 +10,9 @@
 
 ## 가장 쉬운 설치: GitHub Release 압축 파일
 
-v1.0.0의 유일한 지원 환경은 **Apple Silicon Mac(`darwin-arm64`)과 Python 3.11**입니다. Intel Mac, Windows, Linux와 여러 사용자가 함께 쓰는 컴퓨터는 지원하지 않습니다.
+v1.0.1의 유일한 지원 환경은 **Apple Silicon Mac(`darwin-arm64`)과 Python 3.11**입니다. Intel Mac, Windows, Linux와 여러 사용자가 함께 쓰는 컴퓨터는 지원하지 않습니다.
 
-1. 저장소의 [v1.0.0 GitHub Release](https://github.com/shkang-kr/TradingAgents-KR/releases/tag/v1.0.0)에서 사용자 지정 asset인 `tradingagents-kr-web-1.0.0-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
+1. 저장소의 [v1.0.1 GitHub Release](https://github.com/shkang-kr/TradingAgents-KR/releases/tag/v1.0.1)에서 사용자 지정 asset인 `tradingagents-kr-web-1.0.1-darwin-arm64.zip`과 `SHA256SUMS`를 받습니다.
 2. GitHub가 자동으로 만드는 **Source code (zip)** 또는 **Source code (tar.gz)**는 실행용 패키지가 아닙니다. 독립 실행 엔진이 없는 소스 아카이브이므로 받지 마세요.
 3. 아래 [체크섬 확인](#체크섬-확인)을 수행합니다. `SHA256SUMS`가 최종 파일 크기와 SHA-256의 기준입니다.
 4. 원하는 폴더에 ZIP을 풉니다. 프로그램은 압축을 푼 그 자리에서 실행됩니다.
@@ -51,7 +50,7 @@ brew install python@3.11
 - **Amazon Bedrock API Key**: 사용할 AWS 계정의 Amazon Bedrock 콘솔에서 OpenAI 호환 API 키를 발급받습니다. 선택한 모델과 리전의 Bedrock 사용 권한이 필요합니다.
 - Bedrock Runtime Endpoint는 `https://bedrock-runtime.<리전>.amazonaws.com/openai/v1` 형식을 사용합니다.
 - Bedrock Mantle Endpoint는 `https://bedrock-mantle.<리전>.api.aws/v1` 형식을 사용합니다.
-- v1.0 설정 화면의 지원 catalog는 `openai.gpt-5`, `openai.gpt-5-mini`, `openai.gpt-6-luna`, `openai.gpt-6.1-terra`, `openai.gpt-6.2-astra`, `openai.gpt-6.2-sol`입니다. 해당 model ID가 선택한 계정과 region에서 실제로 제공되고 권한이 있는 경우에만 검증됩니다. 임의의 Bedrock 모델이나 모든 region의 동작을 보장하지 않습니다.
+- v1.0.1 설정 화면의 지원 catalog는 `openai.gpt-5`, `openai.gpt-5-mini`, `global.openai.gpt-5.6-sol`, `openai.gpt-6-luna`, `openai.gpt-6.1-terra`, `openai.gpt-6.2-astra`, `openai.gpt-6.2-sol`입니다. `global.openai.gpt-5.6-sol`은 기존에 검증되어 저장된 동일 ID profile이 실제 Responses 분석을 완료한 호환성 증거에 따라 catalog에 포함했습니다. 기존 profile은 endpoint와 credential metadata가 일치하면 그대로 유지되며 다시 입력할 필요가 없습니다. 해당 model ID가 선택한 계정과 region에서 실제로 제공되고 권한이 있는 경우에만 새 연결이 검증됩니다. 임의의 Bedrock 모델이나 모든 region의 동작을 보장하지 않습니다.
 - 두 endpoint 형식 모두 HTTPS, 단일 region label, 고정 path만 허용합니다. 사용자 정보, query, fragment, 명시적 port, 다른 AWS service나 추가 host label은 거부합니다.
 
 예를 들어 `us-east-1` Runtime에서 GPT-5 Mini를 검증하려면 설정 화면에 다음 공개값을 선택하고, API key는 password 입력란에만 붙여 넣습니다.
@@ -197,7 +196,7 @@ Release 엔진은 **ad-hoc 서명**만 되어 있고 **Apple Developer ID 서명
 
 ### 분석 엔진이 없다고 표시됩니다
 
-macOS Apple Silicon용 Release가 맞는지 확인하세요. v1.0.0은 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
+macOS Apple Silicon용 Release가 맞는지 확인하세요. v1.0.1은 Intel Mac이나 Linux용 실행 파일을 제공하지 않습니다. Release는 외부 `tradingagents` 명령을 검색하거나 사용하지 않습니다.
 
 ## 소스에서 개발 및 재빌드
 
@@ -265,6 +264,7 @@ Release 아카이브를 현재 플랫폼용으로 재빌드하려면 엔진 컴�
 
 - [변경 이력](CHANGELOG.md)
 - [Credits와 계보](CREDITS.md)
+- [v1.0.1 Release notes](docs/releases/v1.0.1.md)
 - [v1.0.0 Release notes](docs/releases/v1.0.0.md)
 - [보안 정책과 비공개 취약점 신고](SECURITY.md)
 - [기여 안내](CONTRIBUTING.md)

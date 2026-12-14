@@ -94,6 +94,26 @@ def test_public_settings_never_return_credentials_or_endpoints(tmp_path: Path) -
     }
 
 
+def test_existing_gpt_5_6_sol_profile_remains_usable(tmp_path: Path) -> None:
+    endpoint = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+    model = "global.openai.gpt-5.6-sol"
+    write_private_json(
+        tmp_path / "credentials.json",
+        {
+            "modelProfiles": [
+                {"apiKey": "sentinel-secret-value", "endpoint": endpoint, "model": model}
+            ]
+        },
+    )
+    write_private_json(
+        tmp_path / "settings.json",
+        {"model_profiles": [{"endpoint": endpoint, "model": model}]},
+    )
+    store = SettingsStore(tmp_path)
+    assert store.public()["model"]["models"] == [model]
+    assert store.research_model(model) == {"baseURL": endpoint, "model": model}
+
+
 def test_bedrock_endpoint_policy_accepts_only_documented_forms() -> None:
     for endpoint in ACCEPTED_ENDPOINTS:
         candidate = ModelCandidate(

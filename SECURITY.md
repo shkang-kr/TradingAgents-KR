@@ -2,7 +2,7 @@
 
 ## 지원 범위
 
-TradingAgents-KR Web v1.0.0은 Apple Silicon macOS(`darwin-arm64`), Python 3.11, 한 명의 사용자가 자신의 Mac에서 `127.0.0.1:8765`로 실행하는 구성만 지원합니다. 최신 GitHub Release와 기본 브랜치의 최신 커밋에 대한 보안 수정을 제공합니다. 오래된 Release에서 발견된 문제는 최신 버전에서도 재현되는지 먼저 확인합니다.
+TradingAgents-KR Web v1.0.1은 Apple Silicon macOS(`darwin-arm64`), Python 3.11, 한 명의 사용자가 자신의 Mac에서 `127.0.0.1:8765`로 실행하는 구성만 지원합니다. 최신 GitHub Release와 기본 브랜치의 최신 커밋에 대한 보안 수정을 제공합니다. 오래된 Release에서 발견된 문제는 최신 버전에서도 재현되는지 먼저 확인합니다.
 
 Windows, Linux, Intel Mac, 여러 사용자가 함께 쓰는 컴퓨터, port forwarding, reverse proxy와 원격 또는 인터넷 공개는 보안 지원 범위 밖입니다. 이 제품을 그런 구성으로 노출하지 마세요.
 
@@ -16,7 +16,7 @@ API 키, 개인정보, 실제 계정 정보나 공개 전 공격 절차를 공�
 
 ## 안전한 운영
 
-- GitHub Release의 사용자 지정 `tradingagents-kr-web-1.0.0-darwin-arm64.zip`만 사용하고 GitHub 자동 생성 Source code 아카이브를 실행 패키지로 사용하지 마세요.
+- GitHub Release의 사용자 지정 `tradingagents-kr-web-1.0.1-darwin-arm64.zip`만 사용하고 GitHub 자동 생성 Source code 아카이브를 실행 패키지로 사용하지 마세요.
 - 함께 제공되는 `SHA256SUMS`를 확인하세요.
 - API 키를 로그, 이슈, 스크린샷, 백업 공유본이나 소스에 포함하지 마세요.
 - 상태 폴더 `~/Library/Application Support/TradingAgents Web`과 백업은 사용자만 읽을 수 있게 보관하세요. `credentials.json`은 Keychain이 아닌 권한 `0600`의 평문 JSON입니다.

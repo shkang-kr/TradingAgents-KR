@@ -1,0 +1,68 @@
+{
+  "plan_steps": ["시장 자료 수집", "공시 검토", "위험 분석", "보고서 구성"],
+  "events": [
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "시장 자료 수집", "status": "active"},
+        {"text": "공시 검토", "status": "active"},
+        {"text": "위험 분석", "status": "active"},
+        {"text": "보고서 구성", "status": "pending"}
+      ]
+    },
+    {"type": "tool.called", "call": "parallel-failed-tool", "name": "filings", "label": "병렬 실패 도구"},
+    {"type": "tool.called", "call": "parallel-success-tool", "name": "market_data", "label": "병렬 성공 도구"},
+    {"type": "agent.started", "agent": "risk", "label": "병렬 실패 에이전트", "event_run": "parallel-agent-failed"},
+    {"type": "agent.started", "agent": "equity", "label": "병렬 성공 에이전트", "event_run": "parallel-agent-success"},
+    {"type": "agent.started", "agent": "macro", "label": "병렬 제한 에이전트", "event_run": "parallel-agent-capped"},
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "시장 자료 수집", "status": "done"},
+        {"text": "공시 검토", "status": "done"},
+        {"text": "위험 분석", "status": "done"},
+        {"text": "보고서 구성", "status": "active"}
+      ]
+    },
+    {"type": "tool.completed", "call": "parallel-success-tool", "result": "success"},
+    {"type": "agent.completed", "event_run": "parallel-agent-success"},
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "시장 자료 수집", "status": "done"},
+        {"text": "공시 검토", "status": "done"},
+        {"text": "위험 분석", "status": "done"},
+        {"text": "보고서 구성", "status": "done"}
+      ]
+    },
+    {"type": "tool.failed", "call": "parallel-failed-tool"},
+    {"type": "tool.failed", "call": "parallel-failed-tool"},
+    {"type": "agent.failed", "event_run": "parallel-agent-failed"},
+    {"type": "agent.capped", "event_run": "parallel-agent-capped", "cap": "steps"}
+  ],
+  "expected_plan_execution": {
+    "approved_plan": [
+      {"id": "plan-step-1", "text": "시장 자료 수집"},
+      {"id": "plan-step-2", "text": "공시 검토"},
+      {"id": "plan-step-3", "text": "위험 분석"},
+      {"id": "plan-step-4", "text": "보고서 구성"}
+    ],
+    "completed_steps": [
+      {"plan_step_id": "plan-step-1", "plan_step": "시장 자료 수집", "detail": "시장 자료 수집", "reason": null, "actor": "조사 에이전트", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-2", "plan_step": "공시 검토", "detail": "공시 검토", "reason": null, "actor": "조사 에이전트", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-3", "plan_step": "위험 분석", "detail": "위험 분석", "reason": null, "actor": "조사 에이전트", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-4", "plan_step": "보고서 구성", "detail": "보고서 구성", "reason": null, "actor": "조사 에이전트", "stage": "리서치 실행"}
+    ],
+    "failed_steps": [
+      {"plan_step_id": "plan-step-1", "plan_step": "시장 자료 수집", "detail": "병렬 실패 도구", "reason": "조사 도구가 결과를 반환하지 못했습니다.", "actor": "조사 도구", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-2", "plan_step": "공시 검토", "detail": "병렬 실패 도구", "reason": "조사 도구가 결과를 반환하지 못했습니다.", "actor": "조사 도구", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-3", "plan_step": "위험 분석", "detail": "병렬 실패 도구", "reason": "조사 도구가 결과를 반환하지 못했습니다.", "actor": "조사 도구", "stage": "리서치 실행"}
+    ],
+    "capped_steps": [
+      {"plan_step_id": "plan-step-1", "plan_step": "시장 자료 수집", "detail": "병렬 제한 에이전트", "reason": "실행 한도에 도달해 조사가 제한되었습니다.", "actor": "조사 에이전트", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-2", "plan_step": "공시 검토", "detail": "병렬 제한 에이전트", "reason": "실행 한도에 도달해 조사가 제한되었습니다.", "actor": "조사 에이전트", "stage": "리서치 실행"},
+      {"plan_step_id": "plan-step-3", "plan_step": "위험 분석", "detail": "병렬 제한 에이전트", "reason": "실행 한도에 도달해 조사가 제한되었습니다.", "actor": "조사 에이전트", "stage": "리서치 실행"}
+    ],
+    "skipped_steps": []
+  }
+}

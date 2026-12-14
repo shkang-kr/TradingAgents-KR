@@ -25,6 +25,10 @@ const fixture = JSON.parse(readFileSync(
   new URL("../../tests/fixtures/research-adjudication-mixed.json", import.meta.url),
   "utf8",
 ));
+const parallelPlanFixture = JSON.parse(readFileSync(
+  new URL("../../tests/fixtures/parallel-plan-activity.json", import.meta.url),
+  "utf8",
+));
 
 function findings(report: ReturnType<typeof normalizeModelReport>) {
   return [report.one_line_summary, ...Object.values(report.sections).flat()];
@@ -154,6 +158,17 @@ describe("schema-v2 adjudication contract", () => {
       expect.objectContaining({
         plan_step_id: "plan-step-3", plan_step: "셋째 단계", reason: UNCONFIRMED_PLAN_STEP_REASON,
       }),
+    ]);
+  });
+
+  test("matches Python semantics for parallel activity origins", () => {
+    const execution = derivePlanExecution(parallelPlanFixture.events);
+    expect(execution).toEqual(parallelPlanFixture.expected_plan_execution);
+    expect(execution.failed_steps.map((item) => item.plan_step_id)).toEqual([
+      "plan-step-1", "plan-step-2", "plan-step-3",
+    ]);
+    expect(execution.capped_steps.map((item) => item.plan_step_id)).toEqual([
+      "plan-step-1", "plan-step-2", "plan-step-3",
     ]);
   });
 
