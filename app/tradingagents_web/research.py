@@ -436,13 +436,21 @@ class ResearchManager:
             research.adjudication_ready = False
             research.report_ready = False
             await research.publish({"type": "web.state", "state": "cancelled", "phase": phase})
-        except BridgeError:
+        except BridgeError as error:
             research.report = None
             research.sources = []
             research.answer = None
             research.adjudication = None
             research.adjudication_ready = False
             research.report_ready = False
+            if error.diagnostic is not None:
+                LOGGER.warning(
+                    "research_engine_failure reason=%s stage=%s issue_count=%s issues=%s",
+                    error.diagnostic["reason"],
+                    error.diagnostic["stage"],
+                    error.diagnostic["issue_count"],
+                    error.diagnostic["issues"],
+                )
             if approved_plan_changed:
                 research.state = "awaiting_approval"
                 await research.publish(

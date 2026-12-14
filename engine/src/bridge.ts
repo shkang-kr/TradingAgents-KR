@@ -33,6 +33,7 @@ import {
   citedSourceNumbers,
   normalizeModelReport,
   referencedSourceIds,
+  ReportCompositionError,
   reportPlainText,
   safeUnicodeText,
 } from "./report-contract.js";
@@ -41,6 +42,7 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Command = { command: string; requestId?: string; [key: string]: unknown };
 const MASK = "••••••••";
 const TEST_HARNESS_ARGUMENT = "--test-harness";
+const TEST_REPORT_COMPOSITION_FAILURE = "__test_report_composition_failure__";
 const TEST_HARNESS = process.argv.length === 3 && process.argv[2] === TEST_HARNESS_ARGUMENT;
 
 function deterministicSelfTest(): boolean {
@@ -249,6 +251,14 @@ async function runTurn(command: Command): Promise<void> {
     throw new Error("verified model credentials are required");
   }
   if (deterministicSelfTest()) {
+    if (command.phase === "approve" && question === TEST_REPORT_COMPOSITION_FAILURE) {
+      normalizeModelReport(
+        JSON.stringify({ schema_version: 2, format: outputIntent === "report" ? "A" : "C" }),
+        outputIntent,
+        [],
+        { reportDate: "2026-01-02", verifiedModel: modelName },
+      );
+    }
     for (const event of selfTestTurnEvents(
       question,
       String(command.phase ?? "plan"),
@@ -406,8 +416,22 @@ async function main(): Promise<void> {
       }
       command = parsed as Command;
       await handle(command);
-    } catch {
-      safeWrite({ ok: false, requestId: command?.requestId ?? null, error: "request failed" });
+    } catch (error) {
+      if (error instanceof ReportCompositionError) {
+        safeWrite({
+          ok: false,
+          requestId: command?.requestId ?? null,
+          error: "request failed",
+          reason: "report_schema_mismatch",
+          diagnostic: {
+            stage: error.stage,
+            issueCount: error.issueCount,
+            issues: error.issues,
+          },
+        });
+      } else {
+        safeWrite({ ok: false, requestId: command?.requestId ?? null, error: "request failed" });
+      }
     }
   }
 }

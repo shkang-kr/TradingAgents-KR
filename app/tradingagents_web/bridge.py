@@ -16,7 +16,9 @@ from .runtime_environment import RuntimeEnvironmentError, child_environment
 
 
 class BridgeError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, diagnostic: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.diagnostic = diagnostic
 
 
 MAX_JSONL_FRAME_BYTES = 4_000_000
@@ -43,6 +45,55 @@ SENSITIVE_COORDINATION_FIELDS = frozenset(
         "requestArgs",
         "sourceContent",
         "url",
+    }
+)
+
+
+REPORT_DIAGNOSTIC_STAGES = frozenset({"parse", "structure", "final"})
+REPORT_DIAGNOSTIC_CODES = frozenset(
+    {
+        "invalid_json",
+        "invalid_type",
+        "invalid_value",
+        "too_big",
+        "too_small",
+        "invalid_format",
+        "not_multiple_of",
+        "unrecognized_keys",
+        "invalid_union",
+        "invalid_key",
+        "invalid_element",
+        "custom",
+        "schema_issue",
+        "format_mismatch",
+        "final_validation",
+    }
+)
+REPORT_DIAGNOSTIC_PATH_SEGMENTS = frozenset(
+    {
+        "schema_version",
+        "format",
+        "metadata",
+        "company",
+        "ticker",
+        "one_line_summary",
+        "text",
+        "plan_step",
+        "sections",
+        "key_metrics",
+        "investment_thesis",
+        "upside_factors",
+        "key_risks",
+        "executive_summary",
+        "company_business_model",
+        "industry_competition",
+        "results_financial_condition",
+        "valuation",
+        "price_technical_analysis",
+        "catalysts_and_risks",
+        "monitoring_indicators",
+        "label",
+        "value",
     }
 )
 
@@ -173,7 +224,10 @@ class EngineBridge:
         except asyncio.CancelledError:
             await _stop(process)
             raise
-        except (BridgeError, OSError, UnicodeError, ValueError):
+        except BridgeError as error:
+            await _stop(process)
+            raise BridgeError("분석 엔진 요청이 실패했습니다", diagnostic=error.diagnostic) from None
+        except (OSError, UnicodeError, ValueError):
             await _stop(process)
             raise BridgeError("분석 엔진 요청이 실패했습니다") from None
         finally:
@@ -211,11 +265,57 @@ def _parse_response(line: bytes, request_id: str) -> dict[str, Any]:
         value = json.loads(line.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise BridgeError("분석 엔진 응답을 읽지 못했습니다") from error
-    if not isinstance(value, dict) or value.get("ok") is not True:
-        raise BridgeError("분석 엔진이 요청을 거부했습니다")
-    if value.get("requestId") != request_id:
+    if not isinstance(value, dict) or value.get("requestId") != request_id:
         raise BridgeError("분석 엔진 응답 식별자가 올바르지 않습니다")
+    if value.get("ok") is not True:
+        diagnostic = _report_composition_diagnostic(value)
+        raise BridgeError("분석 엔진이 요청을 거부했습니다", diagnostic=diagnostic)
     return value
+
+
+def _report_composition_diagnostic(value: dict[str, Any]) -> dict[str, Any] | None:
+    if value.get("reason") != "report_schema_mismatch":
+        return None
+    diagnostic = value.get("diagnostic")
+    if not isinstance(diagnostic, dict) or set(diagnostic) != {"stage", "issueCount", "issues"}:
+        return None
+    stage = diagnostic.get("stage")
+    issue_count = diagnostic.get("issueCount")
+    issues = diagnostic.get("issues")
+    if (
+        stage not in REPORT_DIAGNOSTIC_STAGES
+        or not _bounded_integer(issue_count, 1, 10_000)
+        or not isinstance(issues, list)
+        or not 1 <= len(issues) <= 8
+        or len(issues) > issue_count
+    ):
+        return None
+    sanitized_issues: list[dict[str, str]] = []
+    for issue in issues:
+        if not isinstance(issue, dict) or set(issue) != {"path", "code"}:
+            return None
+        path = issue.get("path")
+        code = issue.get("code")
+        if not isinstance(path, str) or not _valid_report_diagnostic_path(path):
+            return None
+        if not isinstance(code, str) or code not in REPORT_DIAGNOSTIC_CODES:
+            return None
+        sanitized_issues.append({"path": path, "code": code})
+    return {
+        "reason": "report_schema_mismatch",
+        "stage": stage,
+        "issue_count": issue_count,
+        "issues": sanitized_issues,
+    }
+
+
+def _valid_report_diagnostic_path(path: str) -> bool:
+    if path == "$":
+        return True
+    parts = path.split(".")
+    return bool(parts) and all(
+        part.isdecimal() or part in REPORT_DIAGNOSTIC_PATH_SEGMENTS for part in parts
+    )
 
 
 def validate_event_envelope(value: Any) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 # Copyright 2026 TradingAgents Web contributors
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 import re
 import socket
 import threading
@@ -360,7 +361,8 @@ def test_followup_acknowledgement_invalidates_report_when_sse_is_disconnected(li
         page.get_by_text("한국어 종합 분석 요약입니다.", exact=False).wait_for()
         assert page.locator("#pdf-button").is_enabled()
 
-        page.evaluate("() => { state.source.close(); state.source = null; }")
+        page.evaluate("() => { const source = state.source; source.close(); source.onerror(); state.source = null; }")
+        assert page.locator("#error-box").text_content() == "분석 연결이 종료되었습니다."
         page.locator("#followup").fill("연결이 끊긴 후속 질문")
         with page.expect_response("**/api/research/*/follow-up") as response_info:
             page.locator("#followup-form button").click()
@@ -674,11 +676,15 @@ def test_unverified_one_line_summary_only_appears_in_bottom_context(live_server)
 
 def test_rejected_one_line_summary_is_struck_with_evaluation_details(live_server) -> None:
     report = structured_report_fixture("report", "openai.gpt-5")
+    normalization_fixture = json.loads(
+        (ROOT / "tests" / "fixtures" / "report-normalization-v1.0.2.json").read_text()
+    )
+    summary_text = normalization_fixture["summary_text"]
     report["one_line_summary"].update(
-        text="평가에서 거부된 한 줄 요약",
-        original_text="평가에서 거부된 한 줄 요약",
+        text=summary_text,
+        original_text=summary_text,
         disposition="rejected",
-        reason="출처의 내용이 서로 충돌해 평가에서 제외했습니다.",
+        reason="한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다.",
         source_ids=["e1"],
         unavailable=False,
     )
@@ -707,15 +713,15 @@ def test_rejected_one_line_summary_is_struck_with_evaluation_details(live_server
         )
         assert page.locator("#report-summary-text").text_content() == ""
         rejected = page.locator("#report-summary-detail .rejected-trigger")
-        assert rejected.text_content() == "평가에서 거부된 한 줄 요약"
+        assert rejected.text_content() == summary_text
         assert rejected.evaluate("node => getComputedStyle(node).textDecorationLine") == "line-through"
         rejected.focus()
         popover = page.locator("#report-summary-detail .rejection-popover")
         assert popover.is_visible()
-        assert "출처의 내용이 서로 충돌해 평가에서 제외했습니다." in popover.text_content()
+        assert "한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다." in popover.text_content()
         assert "계약 검증기 · 근거 및 인용 평가" in popover.text_content()
         assert "확인되지 않음" not in page.locator("#report-summary").text_content()
-        assert "평가에서 거부된 한 줄 요약" not in page.locator("#unverified-list").text_content()
+        assert summary_text not in page.locator("#unverified-list").text_content()
         browser.close()
 
 

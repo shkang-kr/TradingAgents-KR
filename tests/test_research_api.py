@@ -6,6 +6,7 @@ import copy
 import io
 import json
 import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -185,6 +186,27 @@ def start(
     )
     assert response.status_code == 202
     return response.json()["research_id"]
+
+
+def normalize_report_fixture() -> tuple[dict, dict]:
+    fixture_path = Path(__file__).parent / "fixtures" / "report-normalization-v1.0.2.json"
+    script = r'''
+import { readFileSync } from "node:fs";
+import { normalizeModelReport } from "./engine/src/report-contract.ts";
+const fixture = JSON.parse(readFileSync(process.argv[1], "utf8"));
+console.log(JSON.stringify(normalizeModelReport(
+  JSON.stringify(fixture.raw_report), fixture.analysis_type, fixture.sources,
+  {reportDate: "2026-01-02", verifiedModel: "openai.gpt-5"}, fixture.execution_events,
+)));
+'''
+    result = subprocess.run(
+        [str(Path(__file__).parents[1] / "engine" / "node_modules" / ".bin" / "bun"), "-e", script, str(fixture_path)],
+        cwd=Path(__file__).parents[1],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return json.loads(fixture_path.read_text()), json.loads(result.stdout)
 
 
 def test_plan_revision_approval_and_follow_up_keep_one_upstream_session(monkeypatch, tmp_path: Path) -> None:
@@ -373,6 +395,72 @@ def test_parallel_plan_with_repeated_text_matches_typescript_and_reaches_adjudic
             event.get("type") == "web.error"
             for event in stream_payloads(client, research_id)
         )
+
+
+def test_reverse_terminal_order_matches_typescript_start_order_and_reaches_adjudication(
+    monkeypatch, tmp_path: Path
+) -> None:
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "terminal-order-activity.json").read_text()
+    )
+    engine = ParallelPlanFixtureEngine(fixture)
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client)
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        wait_for_state(client, research_id, "adjudication_ready")
+        final = stream_payloads(client, research_id)[-1]
+        execution = final["adjudication"]["plan_execution"]
+        assert execution == fixture["expected_plan_execution"]
+        assert execution["failed_steps"][0]["detail"] == "먼저 시작한 도구"
+        assert execution["capped_steps"][0]["detail"] == "먼저 시작한 에이전트"
+        assert not any(event.get("type") == "web.error" for event in stream_payloads(client, research_id))
+
+
+def test_live_shaped_invalid_summary_reaches_adjudication_without_web_error(
+    monkeypatch, tmp_path: Path
+) -> None:
+    fixture, report = normalize_report_fixture()
+    assert len(fixture["summary_text"]) == 145
+    assert report["one_line_summary"] == {
+        "text": fixture["summary_text"],
+        "original_text": fixture["summary_text"],
+        "disposition": "rejected",
+        "reason": "한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다.",
+        "actor": "계약 검증기",
+        "stage": "근거 및 인용 평가",
+        "source_ids": ["e1"],
+        "plan_step": "미국 시장 자료와 기업 공시 종합",
+        "plan_step_id": "plan-step-2",
+        "unavailable": False,
+    }
+    assert len(report["sections"]) == 8
+    assert all(
+        item["disposition"] == "accepted"
+        for items in report["sections"].values()
+        for item in items
+    )
+    validated = validate_structured_report(
+        report,
+        sources=fixture["sources"],
+        analysis_type="comprehensive",
+        verified_model="openai.gpt-5",
+    )
+    assert validated == report
+
+    engine = FixtureEngine()
+    engine.report_override = report
+    with configured_client(monkeypatch, tmp_path, engine) as client:
+        client.get("/")
+        research_id = start(client, question="보고서 정규화", analysis_type="comprehensive")
+        wait_for_state(client, research_id, "awaiting_approval")
+        assert client.post(f"/api/research/{research_id}/approve", headers=HEADERS).status_code == 202
+        state = wait_for_state(client, research_id, "adjudication_ready")
+        assert state["adjudication_ready"] is True
+        events = stream_payloads(client, research_id)
+        assert not any(event.get("type") == "web.error" for event in events)
+        assert events[-1]["adjudication"]["findings"][0]["disposition"] == "rejected"
 
 
 def test_report_plan_outcomes_must_match_server_events(monkeypatch, tmp_path: Path, caplog) -> None:
@@ -1071,7 +1159,7 @@ def test_retry_success_keeps_wait_metrics_without_plan_failure(monkeypatch, tmp_
         assert not any(item.get("event", {}).get("type") == "tool.failed" for item in events)
 
 
-@pytest.mark.parametrize("terminal_result", ["cancelled", "deadline_exceeded"])
+@pytest.mark.parametrize("terminal_result", ["cancelled", "deadline_exceeded", "final_failure"])
 def test_terminal_coordination_results_are_sanitized_and_replayed(
     monkeypatch, tmp_path: Path, terminal_result: str
 ) -> None:

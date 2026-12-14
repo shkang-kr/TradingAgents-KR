@@ -182,6 +182,7 @@ class FixtureEngine:
         self.mismatched_plan_execution = False
         self.duplicate_approval_completion = False
         self.fail_after_approval_completion = False
+        self.report_override: dict[str, Any] | None = None
         self.live_failure_fixture: dict[str, Any] | None = None
         self.coordination_events: list[dict[str, Any]] = [
             {
@@ -270,11 +271,15 @@ class FixtureEngine:
             report_date = self.report_dates[min(self.approval_count, len(self.report_dates) - 1)]
             self.approval_count += 1
             if live_fixture is None:
-                report = structured_report_fixture(
-                    analysis_type,
-                    model["model"],
-                    report_date,
-                    [step["text"] for step in self.last_plan_steps],
+                report = (
+                    copy.deepcopy(self.report_override)
+                    if self.report_override is not None
+                    else structured_report_fixture(
+                        analysis_type,
+                        model["model"],
+                        report_date,
+                        [step["text"] for step in self.last_plan_steps],
+                    )
                 )
                 sources = [
                     {

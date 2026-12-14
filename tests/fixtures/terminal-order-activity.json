@@ -1,0 +1,22 @@
+{
+  "plan_steps": ["동일 계획 단계"],
+  "events": [
+    {"type": "plan.updated", "steps": [{"text": "동일 계획 단계", "status": "active"}]},
+    {"type": "tool.called", "call": "tool-a", "name": "fixture", "label": "먼저 시작한 도구"},
+    {"type": "tool.called", "call": "tool-b", "name": "fixture", "label": "나중에 시작한 도구"},
+    {"type": "agent.started", "agent": "first", "label": "먼저 시작한 에이전트", "event_run": "agent-a"},
+    {"type": "agent.started", "agent": "second", "label": "나중에 시작한 에이전트", "event_run": "agent-b"},
+    {"type": "tool.failed", "call": "tool-b"},
+    {"type": "agent.capped", "event_run": "agent-b", "cap": "steps"},
+    {"type": "tool.failed", "call": "tool-a"},
+    {"type": "agent.capped", "event_run": "agent-a", "cap": "steps"},
+    {"type": "plan.updated", "steps": [{"text": "동일 계획 단계", "status": "done"}]}
+  ],
+  "expected_plan_execution": {
+    "approved_plan": [{"id": "plan-step-1", "text": "동일 계획 단계"}],
+    "completed_steps": [{"plan_step_id": "plan-step-1", "plan_step": "동일 계획 단계", "detail": "동일 계획 단계", "reason": null, "actor": "조사 에이전트", "stage": "리서치 실행"}],
+    "failed_steps": [{"plan_step_id": "plan-step-1", "plan_step": "동일 계획 단계", "detail": "먼저 시작한 도구", "reason": "조사 도구가 결과를 반환하지 못했습니다.", "actor": "조사 도구", "stage": "리서치 실행"}],
+    "capped_steps": [{"plan_step_id": "plan-step-1", "plan_step": "동일 계획 단계", "detail": "먼저 시작한 에이전트", "reason": "실행 한도에 도달해 조사가 제한되었습니다.", "actor": "조사 에이전트", "stage": "리서치 실행"}],
+    "skipped_steps": []
+  }
+}

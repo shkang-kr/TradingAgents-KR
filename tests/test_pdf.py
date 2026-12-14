@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import io
+import json
 import re
 import time
 import warnings
@@ -205,11 +206,15 @@ def test_format_a_body_is_one_page_and_uses_fixed_order_with_matching_citations(
 def test_pdf_rejected_one_line_summary_is_struck_with_evaluation_details(monkeypatch) -> None:
     content = _content("report")
     report = copy.deepcopy(content.report)
+    normalization_fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "report-normalization-v1.0.2.json").read_text()
+    )
+    summary_text = normalization_fixture["summary_text"]
     report["one_line_summary"].update(
-        text="평가에서 거부된 한 줄 요약",
-        original_text="평가에서 거부된 한 줄 요약",
+        text=summary_text,
+        original_text=summary_text,
         disposition="rejected",
-        reason="출처의 내용이 서로 충돌해 평가에서 제외했습니다.",
+        reason="한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다.",
         source_ids=["e1"],
         unavailable=False,
     )
@@ -232,12 +237,14 @@ def test_pdf_rejected_one_line_summary_is_struck_with_evaluation_details(monkeyp
         sources=content.sources,
     )
     _, text = _pdf_text(build_report_pdf(rejected, include_cover=False, include_approved_scope=False))
-    assert rejected_texts[0] == "평가에서 거부된 한 줄 요약"
-    assert text.count("평가에서 거부된 한 줄 요약") == 1
-    assert "출처의 내용이 서로 충돌해 평가에서 제외했습니다." in text
-    assert "계약 검증기 / 근거 및 인용 평가" in text
-    assert "확인되지 않음: 출처의 내용이 서로 충돌해 평가에서 제외했습니다." not in text
-    assert text.index("평가에서 거부된 한 줄 요약") < text.index("핵심 지표")
+    assert rejected_texts[0] == summary_text
+    normalized_text = text.replace("\n", "")
+    assert "검증된 시장 자료와 기업 공시를 종합하면" in normalized_text
+    assert "충분한 위험 검토가 필요합니다." in normalized_text
+    assert "한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다." in normalized_text
+    assert "계약 검증기 / 근거 및 인용 평가" in normalized_text
+    assert "확인되지 않음: 한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다." not in normalized_text
+    assert normalized_text.index("검증된 시장 자료와 기업 공시를 종합하면") < normalized_text.index("핵심 지표")
 
 
 def test_pdf_renders_cited_metadata_once() -> None:

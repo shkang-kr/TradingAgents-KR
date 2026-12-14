@@ -1,0 +1,35 @@
+{
+  "analysis_type": "comprehensive",
+  "summary_text": "검증된 시장 자료와 기업 공시를 종합하면 사업 성장성은 유지되고 있습니다. 다만 수익성 변동과 시장 경쟁 심화 가능성을 함께 점검해야 하며 또한 산업 수요와 자금 조달 여건의 변화도 확인할 필요가 있습니다 투자 판단에는 충분한 위험 검토가 필요합니다. [e1]",
+  "sources": [
+    {"n": 1, "id": "e1", "tool": "fixture", "label": "검증 자료", "source": "fixture"}
+  ],
+  "execution_events": [
+    {
+      "type": "plan.updated",
+      "steps": [
+        {"text": "질문 범위: 보고서 정규화", "status": "done"},
+        {"text": "미국 시장 자료와 기업 공시 종합", "status": "done"}
+      ]
+    }
+  ],
+  "raw_report": {
+    "schema_version": 2,
+    "format": "C",
+    "metadata": {"company": "검증 기업", "ticker": "TEST"},
+    "one_line_summary": {
+      "text": "검증된 시장 자료와 기업 공시를 종합하면 사업 성장성은 유지되고 있습니다. 다만 수익성 변동과 시장 경쟁 심화 가능성을 함께 점검해야 하며 또한 산업 수요와 자금 조달 여건의 변화도 확인할 필요가 있습니다 투자 판단에는 충분한 위험 검토가 필요합니다. [e1]",
+      "plan_step": "미국 시장 자료와 기업 공시 종합"
+    },
+    "sections": {
+      "executive_summary": [{"text": "핵심 분석 결과입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "company_business_model": [{"text": "기업과 사업 모델 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "industry_competition": [{"text": "산업과 경쟁 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "results_financial_condition": [{"text": "실적과 재무 상태 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "valuation": [{"text": "가치 평가 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "price_technical_analysis": [{"text": "가격과 기술적 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "catalysts_and_risks": [{"text": "촉매와 위험 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}],
+      "monitoring_indicators": [{"text": "모니터링 지표 분석입니다. [e1]", "plan_step": "미국 시장 자료와 기업 공시 종합"}]
+    }
+  }
+}

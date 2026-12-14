@@ -121,6 +121,66 @@ def test_deterministic_subprocess_reaches_dashboard_and_report_gate(tmp_path: Pa
     assert events[-1]["state"] == "ready_for_followup"
 
 
+def test_report_composition_failure_keeps_browser_generic_and_logs_bounded_diagnostic(
+    tmp_path: Path, caplog
+) -> None:
+    write_private_json(
+        tmp_path / "credentials.json",
+        {
+            "model": "sentinel-model-secret",
+            "modelEndpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "modelName": "openai.gpt-5",
+        },
+    )
+    caplog.set_level("WARNING", logger="tradingagents_web.research")
+
+    async def scenario() -> tuple[str, list[dict]]:
+        manager = ResearchManager(EngineBridge(tmp_path, executable=ENGINE, test_harness=True))
+        await manager.start()
+        research = await manager.create(
+            owner="owner",
+            question="__test_report_composition_failure__",
+            model={
+                "model": "openai.gpt-5",
+                "baseURL": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            },
+            analysis_type="comprehensive",
+        )
+        assert research.task is not None
+        await research.task
+        await manager.approve(research)
+        assert research.task is not None
+        await research.task
+        result = research.state, [item.data for item in research.events]
+        await manager.close()
+        return result
+
+    state, events = asyncio.run(scenario())
+    assert state == "error"
+    assert [event for event in events if event.get("type") == "web.error"] == [
+        {"type": "web.error", "message": "분석 엔진 요청을 완료하지 못했습니다."}
+    ]
+    diagnostics = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "tradingagents_web.research"
+    ]
+    assert len(diagnostics) == 1
+    diagnostic = diagnostics[0]
+    assert "reason=report_schema_mismatch" in diagnostic
+    assert "stage=structure" in diagnostic
+    assert "issue_count=" in diagnostic
+    assert "path" in diagnostic and "code" in diagnostic
+    for sentinel in (
+        "__test_report_composition_failure__",
+        "sentinel-model-secret",
+        "bedrock-runtime",
+        "openai.gpt-5",
+        "검증 자료",
+    ):
+        assert sentinel not in diagnostic
+
+
 def test_typescript_blank_normalization_passes_python_contract() -> None:
     script = r'''
 import { normalizeModelReport } from "./engine/src/report-contract.ts";

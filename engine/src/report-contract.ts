@@ -20,15 +20,30 @@ export const ADJUDICATION_REASONS = {
   accepted: "근거와 인용 형식을 확인했습니다.",
   citation: "인용 형식이 올바르지 않거나 출처를 확인할 수 없어 평가에서 제외했습니다.",
   quantitative: "수치 주장을 뒷받침하는 출처를 확인할 수 없어 평가에서 제외했습니다.",
+  summary: "한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다.",
   empty: UNAVAILABLE_REASONS.missing,
   evidence: UNAVAILABLE_REASONS.evidence,
   plan: UNAVAILABLE_REASONS.plan,
 } as const;
 
+export type ReportCompositionStage = "parse" | "structure" | "final";
+export type ReportSchemaIssue = { path: string; code: string };
+
 export class ReportCompositionError extends Error {
-  constructor(message = "structured report composition failed") {
-    super(message);
+  readonly stage: ReportCompositionStage;
+  readonly issues: readonly ReportSchemaIssue[];
+  readonly issueCount: number;
+
+  constructor(
+    stage: ReportCompositionStage,
+    issues: readonly ReportSchemaIssue[],
+    issueCount = issues.length,
+  ) {
+    super("structured report composition failed");
     this.name = "ReportCompositionError";
+    this.stage = stage;
+    this.issues = issues.slice(0, 8);
+    this.issueCount = Math.min(Math.max(issueCount, this.issues.length), 10_000);
   }
 }
 
@@ -54,15 +69,7 @@ const nullableText = z.string().nullable();
 const planStepInput = z.string().trim().min(1);
 const metadataInputSchema = z.strictObject({ company: nullableText, ticker: nullableText });
 const blockInputSchema = z.strictObject({ text: nullableText, plan_step: planStepInput });
-const summaryTextInput = z.string().trim().min(1).max(240).refine(
-  (value) => {
-    if (/[\r\n]/u.test(value) || !/[가-힣]/u.test(value)) return false;
-    const prose = value.replace(/\[[^\]]+\]/gu, "").trim();
-    return (prose.match(/[.!?。！？]/gu) ?? []).length <= 1;
-  },
-  "one_line_summary must be one natural Korean sentence",
-);
-const summaryInputSchema = z.strictObject({ text: summaryTextInput.nullable(), plan_step: planStepInput });
+const summaryInputSchema = z.strictObject({ text: nullableText, plan_step: planStepInput });
 const metricInputSchema = z.strictObject({
   label: nullableText,
   value: nullableText,
@@ -233,18 +240,20 @@ function outcome(
 
 /** Derive execution facts only from emitted events; model output never supplies these statuses. */
 export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecution {
+  type ActivityOrigin = { detail: string; references: PlanReference[]; startOrder: number };
+  type TerminalCandidate = ActivityOrigin & { reason: string; actor: string };
+
   let approved: PlanReference[] = [];
   let latest: PlanStepState[] = [];
   let active: PlanReference[] = [];
-  const calls = new Map<string, { detail: string; references: PlanReference[] }>();
-  const agents = new Map<string, { detail: string; references: PlanReference[] }>();
-  const anonymousAgents: Array<{ detail: string; references: PlanReference[] }> = [];
-  const failed_steps: PlanOutcome[] = [];
-  const capped_steps: PlanOutcome[] = [];
+  let nextStartOrder = 0;
+  const calls = new Map<string, ActivityOrigin>();
+  const agents = new Map<string, ActivityOrigin>();
+  const anonymousAgents: ActivityOrigin[] = [];
+  const failedCandidates: TerminalCandidate[] = [];
+  const cappedCandidates: TerminalCandidate[] = [];
 
-  const agentOrigin = (
-    event: TraceEvent,
-  ): { detail: string; references: PlanReference[] } | undefined => {
+  const agentOrigin = (event: TraceEvent): ActivityOrigin | undefined => {
     if (typeof event.event_run === "string") {
       const origin = agents.get(event.event_run);
       agents.delete(event.event_run);
@@ -253,18 +262,22 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
     if (anonymousAgents.length === 1) return anonymousAgents.shift();
     return undefined;
   };
-  const appendOutcomes = (
-    results: PlanOutcome[],
-    references: readonly PlanReference[],
-    detail: string,
-    reason: string,
-    actor: string,
-  ): void => {
-    for (const reference of references) {
-      if (!results.some((item) => item.plan_step_id === reference.id)) {
-        results.push(outcome(reference, detail, reason, actor, "리서치 실행"));
+  const terminalOutcomes = (candidates: readonly TerminalCandidate[]): PlanOutcome[] => {
+    const results: PlanOutcome[] = [];
+    for (const candidate of [...candidates].sort((left, right) => left.startOrder - right.startOrder)) {
+      for (const reference of candidate.references) {
+        if (!results.some((item) => item.plan_step_id === reference.id)) {
+          results.push(outcome(
+            reference,
+            candidate.detail,
+            candidate.reason,
+            candidate.actor,
+            "리서치 실행",
+          ));
+        }
       }
     }
+    return results;
   };
 
   for (const event of events) {
@@ -282,47 +295,45 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
     }
     if (event.type === "tool.called" && typeof event.call === "string") {
       const label = typeof event.label === "string" ? event.label : String(event.name ?? event.call);
-      calls.set(event.call, { detail: safeUnicodeText(label), references: [...active] });
+      calls.set(event.call, {
+        detail: safeUnicodeText(label), references: [...active], startOrder: nextStartOrder++,
+      });
     } else if (event.type === "tool.failed" && typeof event.call === "string") {
       const origin = calls.get(event.call);
       calls.delete(event.call);
       if (origin) {
-        appendOutcomes(
-          failed_steps,
-          origin.references,
-          origin.detail,
-          "조사 도구가 결과를 반환하지 못했습니다.",
-          "조사 도구",
-        );
+        failedCandidates.push({
+          ...origin,
+          reason: "조사 도구가 결과를 반환하지 못했습니다.",
+          actor: "조사 도구",
+        });
       }
     } else if (event.type === "tool.completed" && typeof event.call === "string") {
       calls.delete(event.call);
     } else if (event.type === "agent.started") {
       const detail = typeof event.label === "string" ? event.label : "조사 에이전트 실행";
-      const origin = { detail: safeUnicodeText(detail), references: [...active] };
+      const origin = {
+        detail: safeUnicodeText(detail), references: [...active], startOrder: nextStartOrder++,
+      };
       if (typeof event.event_run === "string") agents.set(event.event_run, origin);
       else anonymousAgents.push(origin);
     } else if (event.type === "agent.failed") {
       const origin = agentOrigin(event);
       if (origin) {
-        appendOutcomes(
-          failed_steps,
-          origin.references,
-          origin.detail,
-          "조사 에이전트가 결과를 반환하지 못했습니다.",
-          "조사 에이전트",
-        );
+        failedCandidates.push({
+          ...origin,
+          reason: "조사 에이전트가 결과를 반환하지 못했습니다.",
+          actor: "조사 에이전트",
+        });
       }
     } else if (event.type === "agent.capped") {
       const origin = agentOrigin(event);
       if (origin) {
-        appendOutcomes(
-          capped_steps,
-          origin.references,
-          origin.detail,
-          "실행 한도에 도달해 조사가 제한되었습니다.",
-          "조사 에이전트",
-        );
+        cappedCandidates.push({
+          ...origin,
+          reason: "실행 한도에 도달해 조사가 제한되었습니다.",
+          actor: "조사 에이전트",
+        });
       }
     } else if (event.type === "agent.completed") {
       agentOrigin(event);
@@ -348,7 +359,13 @@ export function derivePlanExecution(events: readonly TraceEvent[]): PlanExecutio
       ));
     }
   });
-  return { approved_plan: approved, completed_steps, failed_steps, capped_steps, skipped_steps };
+  return {
+    approved_plan: approved,
+    completed_steps,
+    failed_steps: terminalOutcomes(failedCandidates),
+    capped_steps: terminalOutcomes(cappedCandidates),
+    skipped_steps,
+  };
 }
 
 const NUMBERED_CITATION = /\[([0-9]+(?:,[ \t\r\n]*[0-9]+)*)\]/g;
@@ -544,6 +561,40 @@ function normalizedBlock(
   };
 }
 
+function summaryGrammarIsValid(value: string): boolean {
+  const trimmed = displayTrim(value);
+  if (!trimmed || trimmed.length > 240 || /[\r\n]/u.test(trimmed) || !/[가-힣]/u.test(trimmed)) {
+    return false;
+  }
+  const prose = trimmed.replace(/\[[^\]]+\]/gu, "").trim();
+  return (prose.match(/[.!?。！？]/gu) ?? []).length <= 1;
+}
+
+function normalizedSummaryBlock(
+  value: { text: string | null; plan_step: string },
+  sources: readonly Source[],
+  execution: PlanExecution,
+): ReportBlock {
+  if (value.text === null || !displayTrim(value.text) || summaryGrammarIsValid(value.text)) {
+    return normalizedBlock(value, sources, execution);
+  }
+  const original = safeUnicodeText(value.text);
+  const display = displayTrim(original) ?? original;
+  const planStep = displayTrim(value.plan_step) ?? safeUnicodeText(value.plan_step);
+  const hasPlanReference = execution.approved_plan.some((step) => step.text === planStep);
+  const decision: Decision = {
+    disposition: hasPlanReference ? "rejected" : "unverified",
+    reason: ADJUDICATION_REASONS.summary,
+    sourceIds: sourceIdsFrom(display, sources),
+    display,
+  };
+  return {
+    text: display,
+    original_text: original,
+    ...findingFields(decision, value.plan_step, execution),
+  };
+}
+
 function normalizedBlocks(
   values: readonly { text: string | null; plan_step: string }[],
   sources: readonly Source[],
@@ -734,6 +785,33 @@ export function fallbackReport(
   };
 }
 
+const REPORT_SCHEMA_PATH_SEGMENTS = new Set([
+  "schema_version", "format", "metadata", "company", "ticker", "one_line_summary", "text",
+  "plan_step", "sections", ...REPORT_SECTION_ORDER.A, ...REPORT_SECTION_ORDER.C, "label", "value",
+]);
+
+function diagnosticPath(path: readonly PropertyKey[]): string {
+  const parts: string[] = [];
+  for (const segment of path) {
+    if (typeof segment === "number" && Number.isSafeInteger(segment) && segment >= 0) {
+      parts.push(String(segment));
+    } else if (typeof segment === "string" && REPORT_SCHEMA_PATH_SEGMENTS.has(segment)) {
+      parts.push(segment);
+    } else {
+      return "$";
+    }
+  }
+  return parts.length ? parts.join(".") : "$";
+}
+
+function structureError(error: z.ZodError): ReportCompositionError {
+  const issues = error.issues.slice(0, 8).map((issue) => ({
+    path: diagnosticPath(issue.path),
+    code: /^[a-z_]+$/u.test(issue.code) ? issue.code : "schema_issue",
+  }));
+  return new ReportCompositionError("structure", issues, error.issues.length);
+}
+
 export function normalizeModelReport(
   answer: string,
   analysisType: AnalysisType,
@@ -745,18 +823,19 @@ export function normalizeModelReport(
   try {
     decoded = JSON.parse(answer);
   } catch {
-    throw new ReportCompositionError("model output is not valid JSON");
+    throw new ReportCompositionError("parse", [{ path: "$", code: "invalid_json" }]);
   }
   const parsed = modelReportSchema.safeParse(decoded);
-  if (!parsed.success || parsed.data.format !== expectedFormat(analysisType)) {
-    throw new ReportCompositionError("model output does not match the selected report schema");
+  if (!parsed.success) throw structureError(parsed.error);
+  if (parsed.data.format !== expectedFormat(analysisType)) {
+    throw new ReportCompositionError("structure", [{ path: "format", code: "format_mismatch" }]);
   }
   const input = parsed.data;
   const execution = derivePlanExecution(executionEvents);
   const base = {
     schema_version: REPORT_SCHEMA_VERSION,
     metadata: metadata(input.metadata, injected, sources),
-    one_line_summary: normalizedBlock(input.one_line_summary, sources, execution),
+    one_line_summary: normalizedSummaryBlock(input.one_line_summary, sources, execution),
     plan_execution: execution,
   } as const;
   let report: StructuredReport;
@@ -788,7 +867,7 @@ export function normalizeModelReport(
     };
   }
   if (!finalReportIsValid(report, sources)) {
-    throw new ReportCompositionError("normalized report failed final validation");
+    throw new ReportCompositionError("final", [{ path: "$", code: "final_validation" }]);
   }
   return report;
 }

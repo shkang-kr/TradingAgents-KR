@@ -29,6 +29,14 @@ const parallelPlanFixture = JSON.parse(readFileSync(
   new URL("../../tests/fixtures/parallel-plan-activity.json", import.meta.url),
   "utf8",
 ));
+const normalizationFixture = JSON.parse(readFileSync(
+  new URL("../../tests/fixtures/report-normalization-v1.0.2.json", import.meta.url),
+  "utf8",
+));
+const terminalOrderFixture = JSON.parse(readFileSync(
+  new URL("../../tests/fixtures/terminal-order-activity.json", import.meta.url),
+  "utf8",
+));
 
 function findings(report: ReturnType<typeof normalizeModelReport>) {
   return [report.one_line_summary, ...Object.values(report.sections).flat()];
@@ -82,7 +90,7 @@ describe("schema-v2 adjudication contract", () => {
     }
   });
 
-  test("requires a cited natural Korean one-line summary", () => {
+  test("adjudicates one-line summary grammar without rejecting the report", () => {
     const raw = structuredClone(fixture.raw_reports.A);
     raw.one_line_summary.text = "근거 없는 한 줄 요약입니다.";
     const report = normalizeModelReport(
@@ -93,12 +101,45 @@ describe("schema-v2 adjudication contract", () => {
       original_text: "근거 없는 한 줄 요약입니다.",
       reason: "주장을 확인할 근거가 제공되지 않았습니다.",
     });
-    raw.one_line_summary.text = "첫 문장입니다. 둘째 문장입니다. [e1]";
-    expect(modelReportSchema.safeParse(raw).success).toBe(false);
-    raw.one_line_summary.text = "첫 문장입니다.\n둘째 줄입니다. [e1]";
-    expect(modelReportSchema.safeParse(raw).success).toBe(false);
-    raw.one_line_summary.text = `${"가".repeat(241)} [e1]`;
-    expect(modelReportSchema.safeParse(raw).success).toBe(false);
+    for (const invalid of [
+      "첫 문장입니다. 둘째 문장입니다. [e1]",
+      "첫 문장입니다.\n둘째 줄입니다. [e1]",
+      `${"가".repeat(241)} [e1]`,
+      "English summary [e1]",
+    ]) {
+      raw.one_line_summary.text = invalid;
+      expect(modelReportSchema.safeParse(raw).success).toBe(true);
+      const normalized = normalizeModelReport(
+        JSON.stringify(raw), "report", fixture.sources, injected, fixture.execution_events,
+      );
+      expect(normalized.one_line_summary).toMatchObject({
+        disposition: "rejected",
+        original_text: invalid,
+        reason: "한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다.",
+      });
+      expect(normalized.one_line_summary.text).toBe(invalid.trim());
+    }
+  });
+
+  test("normalizes the 145-character live-shaped format-C summary and retains all sections", () => {
+    expect(normalizationFixture.summary_text).toHaveLength(145);
+    const report = normalizeModelReport(
+      JSON.stringify(normalizationFixture.raw_report),
+      normalizationFixture.analysis_type,
+      normalizationFixture.sources,
+      injected,
+      normalizationFixture.execution_events,
+    );
+    expect(report.format).toBe("C");
+    expect(report.one_line_summary).toMatchObject({
+      disposition: "rejected",
+      text: normalizationFixture.summary_text,
+      original_text: normalizationFixture.summary_text,
+      reason: "한 줄 요약이 한 문장 한국어 형식을 충족하지 않아 평가에서 제외했습니다.",
+    });
+    expect(Object.keys(report.sections)).toEqual([...REPORT_SECTION_ORDER.C]);
+    expect(Object.values(report.sections).flat()).toHaveLength(8);
+    expect(Object.values(report.sections).flat().every((item) => item.disposition === "accepted")).toBe(true);
   });
 
   test("derives mixed plan outcomes only from execution events", () => {
@@ -170,6 +211,13 @@ describe("schema-v2 adjudication contract", () => {
     expect(execution.capped_steps.map((item) => item.plan_step_id)).toEqual([
       "plan-step-1", "plan-step-2", "plan-step-3",
     ]);
+  });
+
+  test("uses activity start order when terminal events arrive in reverse", () => {
+    const execution = derivePlanExecution(terminalOrderFixture.events);
+    expect(execution).toEqual(terminalOrderFixture.expected_plan_execution);
+    expect(execution.failed_steps[0]?.detail).toBe("먼저 시작한 도구");
+    expect(execution.capped_steps[0]?.detail).toBe("먼저 시작한 에이전트");
   });
 
   test("does not allow the model to author a disposition or execution verdict", () => {

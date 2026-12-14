@@ -290,9 +290,6 @@ def _validate_block(value: Any, approved: dict[str, str], source_ids: set[str]) 
 
 
 def _validate_one_line_summary(value: dict[str, Any]) -> None:
-    original = value["original_text"]
-    if isinstance(original, str) and (len(original) > 240 or "\n" in original or "\r" in original):
-        raise ReportContractError("한 줄 요약 형식이 올바르지 않습니다")
     if value["disposition"] == "accepted":
         text = value["text"]
         prose = _BRACKET.sub("", text).strip()
